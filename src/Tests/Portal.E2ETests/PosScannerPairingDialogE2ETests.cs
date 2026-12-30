@@ -396,6 +396,7 @@ public sealed partial class PosScannerPairingDialogE2ETests : PageTest
         await Page.Keyboard.PressAsync("Tab");
         (await Page.EvaluateAsync<bool>("document.activeElement?.closest('[inert]') === null")).Should().BeTrue();
         await manualPair.ClickAsync();
+        await Expect(manualPair).ToHaveAttributeAsync("aria-expanded", "true");
         await Page.Keyboard.PressAsync("Tab");
         await Expect(Page.GetByLabel("Tenant ID", new() { Exact = true })).ToBeFocusedAsync();
         await manualPair.ClickAsync();

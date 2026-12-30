@@ -179,12 +179,16 @@ public sealed class PosReportsE2ETests : PageTest
         await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "PDF snapshot", Exact = true })).ToHaveCountAsync(0);
         await Expect(Page.Locator(".receipt-grid table")).ToHaveCountAsync(0);
         await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Receipts in", Exact = false }).First).ToBeEnabledAsync();
-        state.Requests.Last().FromUtc.Should().Be(DateTime.UtcNow.Date);
+        var today = DateTime.UtcNow.Date;
+        state.Requests.Last().FromUtc.Should().Be(today);
+        // Refresh can still be enabled on the previous report while Blazor processes the click.
+        var caption = Page.Locator(".report-caption");
+        var monday = today.AddDays(-((int)today.DayOfWeek + 6) % 7);
         await Page.GetByRole(AriaRole.Button, new() { Name = "This week", Exact = true }).ClickAsync();
-        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Refresh", Exact = true })).ToBeEnabledAsync();
+        await Expect(caption).ToContainTextAsync($"{monday:yyyy-MM-dd} through {today:yyyy-MM-dd}");
         state.Requests.Last().FromUtc.DayOfWeek.Should().Be(DayOfWeek.Monday);
         await Page.GetByRole(AriaRole.Button, new() { Name = "This month", Exact = true }).ClickAsync();
-        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Refresh", Exact = true })).ToBeEnabledAsync();
+        await Expect(caption).ToContainTextAsync($"{today:yyyy-MM}-01 through {today:yyyy-MM-dd}");
         state.Requests.Last().FromUtc.Day.Should().Be(1);
         await Capture("overview-1920");
         var donut = Page.Locator("[data-slot=pie-chart]").First;
