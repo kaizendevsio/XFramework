@@ -15,6 +15,7 @@ using Communications.Domain.Shared.Contracts.Requests.Templates;
 using Communications.Domain.Shared.Contracts.Requests.Threads;
 using Communications.Domain.Shared.Contracts.Responses;
 using Communications.Tests.Infrastructure;
+using MemoryPack;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
@@ -61,6 +62,263 @@ public sealed partial class ThreadServiceSecurityTests
         Assert.That(conversation.EncryptionRequired, Is.True);
         request.Metadata = Metadata(actor, tenant);
         Assert.That((await service.RecordCallAsync(request)).IsSuccess, Is.False, "A client must never forge call history");
+    }
+
+    [TestCase(false, "Voice call (answered, did not connect)")]
+    [TestCase(true, "Video call (answered, did not connect)")]
+    public async Task RecordCall_VerifiedDirectPeerAcceptedButNeverConnected_IsAnsweredWithoutDuration(bool video, string expected)
+    {
+        var call = DirectCall();
+        var request = call.Request(video: video);
+        var first = await call.RecordAsync(request);
+        Assert.That(first.IsSuccess, Is.True, first.Message);
+        // Idempotent on the call ID: a retry, whatever it carries, never writes or rewrites a second outcome.
+        request.AcceptedPeerId = null;
+        Assert.That((await call.RecordAsync(request)).IsSuccess, Is.True);
+        var message = call.Context.Set<Message>().Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(message.Text, Is.EqualTo(expected));
+            Assert.That(message.Text, Does.Not.StartWith("Missed "), "not missed for either party");
+            Assert.That(message.Text, Does.Not.Contain(" · "), "no duration for a call that never connected");
+            Assert.That(message.MessageThreadMemberId, Is.EqualTo(call.CallerMember.Id));
+            Assert.That(call.Context.Set<MessageOutboxEvent>(), Has.Count.EqualTo(1));
+            Assert.That(call.Context.Set<MessageDelivery>(), Is.Empty);
+        });
+        AssertPeerUndisclosed(call);
+    }
+
+    [Test]
+    public async Task RecordCall_NoAcceptance_KeepsTheMissedLabelInAVerifiedDirectThread()
+    {
+        var call = DirectCall();
+        var request = call.Request();
+        request.AcceptedPeerId = null;
+        Assert.That((await call.RecordAsync(request)).IsSuccess, Is.True);
+        Assert.That(call.Context.Set<Message>().Single().Text, Is.EqualTo("Missed voice call"));
+        AssertPeerUndisclosed(call);
+    }
+
+    [TestCase(125, false, "Voice call · 2:05")]
+    [TestCase(125, true, "Video call · 2:05")]
+    [TestCase(0, false, "Voice call · 0:00")]
+    [TestCase(0, true, "Video call · 0:00")]
+    public async Task RecordCall_ConnectedCall_KeepsItsDurationEvenWithAnAcceptedPeer(int seconds, bool video, string expected)
+    {
+        var call = DirectCall();
+        var request = call.Request(video: video, connectedFor: TimeSpan.FromSeconds(seconds));
+        Assert.That((await call.RecordAsync(request)).IsSuccess, Is.True);
+        Assert.That(call.Context.Set<Message>().Single().Text, Is.EqualTo(expected));
+        AssertPeerUndisclosed(call);
+    }
+
+    [TestCase("stranger-peer")]
+    [TestCase("peer-is-caller")]
+    [TestCase("empty-peer")]
+    [TestCase("record-pair-mismatch")]
+    [TestCase("wrong-tenant-record")]
+    [TestCase("other-thread-record")]
+    [TestCase("disabled-record")]
+    [TestCase("deleted-record")]
+    [TestCase("missing-record")]
+    [TestCase("duplicate-record")]
+    [TestCase("extra-member")]
+    [TestCase("peer-membership-disabled")]
+    [TestCase("peer-membership-deleted")]
+    [TestCase("caller-membership-disabled")]
+    public async Task RecordCall_UnprovenDirectAcceptance_FallsBackToMissedWithoutDisclosure(string variant)
+    {
+        var call = DirectCall();
+        var request = call.Request();
+        switch (variant)
+        {
+            case "stranger-peer": request.AcceptedPeerId = Guid.NewGuid(); break;
+            case "peer-is-caller": request.AcceptedPeerId = call.Caller; break;
+            case "empty-peer": request.AcceptedPeerId = Guid.Empty; break;
+            case "record-pair-mismatch":
+                // The index names the caller and somebody else; the accepted peer is not on it.
+                if (call.Direct.FirstCredentialId == call.Caller) call.Direct.SecondCredentialId = Guid.NewGuid();
+                else call.Direct.FirstCredentialId = Guid.NewGuid();
+                break;
+            case "wrong-tenant-record": call.Direct.TenantId = Guid.NewGuid(); break;
+            case "other-thread-record": call.Direct.MessageThreadId = Guid.NewGuid(); break;
+            case "disabled-record": call.Direct.IsEnabled = false; break;
+            case "deleted-record": call.Direct.IsDeleted = true; break;
+            case "missing-record": call.Context.Remove(call.Direct); break;
+            case "duplicate-record":
+                call.Context.Seed(new MessageDirectThread { Id = Guid.NewGuid(), TenantId = call.Tenant, MessageThreadId = call.ThreadId,
+                    FirstCredentialId = call.Direct.FirstCredentialId, SecondCredentialId = call.Direct.SecondCredentialId, IsEnabled = true });
+                break;
+            case "extra-member": call.Context.Seed(Member(Guid.NewGuid(), call.ThreadId, Guid.NewGuid(), call.Tenant)); break;
+            case "peer-membership-disabled": call.PeerMember.IsEnabled = false; break;
+            case "peer-membership-deleted": call.PeerMember.IsDeleted = true; break;
+            case "caller-membership-disabled": call.CallerMember.IsEnabled = false; break;
+        }
+        var result = await call.RecordAsync(request);
+        Assert.That(result.IsSuccess, Is.True, result.Message);
+        Assert.That(call.Context.Set<Message>().Single().Text, Is.EqualTo("Missed voice call"));
+        Assert.That(call.Context.Set<MessageOutboxEvent>(), Has.Count.EqualTo(1));
+        AssertPeerUndisclosed(call);
+    }
+
+    [TestCase(false, "Missed voice call")]
+    [TestCase(true, "Voice call · 2:05")]
+    public async Task RecordCall_ThreeMemberGroupWithOnlyOnePeerInvitedAndAccepting_GetsOnlyTheExistingGroupSummary(bool connected, string expected)
+    {
+        var call = DirectCall(directRecord: false);
+        var third = Member(Guid.NewGuid(), call.ThreadId, Guid.NewGuid(), call.Tenant);
+        call.Context.Seed(third);
+        var request = call.Request(connectedFor: connected ? TimeSpan.FromSeconds(125) : null);
+        Assert.That((await call.RecordAsync(request)).IsSuccess, Is.True);
+        var message = call.Context.Set<Message>().Single();
+        var outbox = call.Context.Set<MessageOutboxEvent>().Single();
+        Assert.Multiple(() =>
+        {
+            // One thread-wide row is everyone's projection: the invited pair and the uninvolved third member alike.
+            Assert.That(message.Text, Is.EqualTo(expected));
+            Assert.That(message.Text, Does.Not.Contain("answered"));
+            Assert.That(message.MessageThreadMemberId, Is.EqualTo(call.CallerMember.Id));
+            Assert.That(outbox.EventType, Is.EqualTo(MessageRealtimeEvents.MessageCreated));
+            Assert.That(outbox.ActorCredentialId, Is.EqualTo(call.Caller));
+            Assert.That(outbox.PayloadJson, Does.Not.Contain(third.CredentialId.ToString()).IgnoreCase);
+            Assert.That(call.Context.Set<MessageDelivery>(), Is.Empty, "no receipt is created for anyone");
+        });
+        AssertPeerUndisclosed(call);
+    }
+
+    [Test]
+    public async Task RecordCall_DirectProofFailsOperationally_FollowsTheExistingRetryPath()
+    {
+        var call = DirectCall();
+        var request = call.Request();
+        Assert.ThrowsAsync<TimeoutException>(() => call.RecordAsync(request, new FailingDirectIndex(call.Context)));
+        Assert.That(call.Context.Set<Message>(), Is.Empty, "nothing is written, so the gateway retries the same outcome");
+        Assert.That(call.Context.Set<MessageOutboxEvent>(), Is.Empty);
+        Assert.That((await call.RecordAsync(request)).IsSuccess, Is.True);
+        Assert.That(call.Context.Set<Message>().Single().Text, Is.EqualTo("Voice call (answered, did not connect)"));
+    }
+
+    [Test]
+    public void RecordCallRequest_MemoryPack_ReadsEarlierPayloadsAndRoundTripsTheAcceptedPeer()
+    {
+        var end = DateTimeOffset.UtcNow;
+        var tenant = Guid.NewGuid();
+        var legacy = new LegacyRecordCallRequest
+        {
+            CallId = Guid.NewGuid(), ThreadId = Guid.NewGuid(), CallerId = Guid.NewGuid(), ConnectedAt = end.AddSeconds(-5),
+            EndedAt = end, Video = true, Metadata = new() { RequestedTenantId = tenant }
+        };
+        var earlier = MemoryPackSerializer.Deserialize<RecordCallRequest>(MemoryPackSerializer.Serialize(legacy))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(earlier.CallId, Is.EqualTo(legacy.CallId));
+            Assert.That(earlier.ThreadId, Is.EqualTo(legacy.ThreadId));
+            Assert.That(earlier.CallerId, Is.EqualTo(legacy.CallerId));
+            Assert.That(earlier.ConnectedAt, Is.EqualTo(legacy.ConnectedAt));
+            Assert.That(earlier.EndedAt, Is.EqualTo(legacy.EndedAt));
+            Assert.That(earlier.Video, Is.True);
+            Assert.That(earlier.Metadata.RequestedTenantId, Is.EqualTo(tenant));
+            Assert.That(earlier.AcceptedPeerId, Is.Null);
+        });
+
+        var peer = Guid.NewGuid();
+        var current = new RecordCallRequest
+        {
+            CallId = legacy.CallId, ThreadId = legacy.ThreadId, CallerId = legacy.CallerId, EndedAt = end,
+            Metadata = new() { RequestedTenantId = tenant }, AcceptedPeerId = peer
+        };
+        var copy = MemoryPackSerializer.Deserialize<RecordCallRequest>(MemoryPackSerializer.Serialize(current))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(copy.AcceptedPeerId, Is.EqualTo(peer));
+            Assert.That(copy.CallId, Is.EqualTo(current.CallId));
+            Assert.That(copy.ConnectedAt, Is.Null);
+            Assert.That(copy.EndedAt, Is.EqualTo(end));
+            Assert.That(copy.Metadata.RequestedTenantId, Is.EqualTo(tenant));
+        });
+        current.AcceptedPeerId = null;
+        Assert.That(MemoryPackSerializer.Deserialize<RecordCallRequest>(MemoryPackSerializer.Serialize(current))!.AcceptedPeerId, Is.Null);
+    }
+
+    /// <summary>The <see cref="RecordCallRequest"/> wire shape before the accepted peer was appended.</summary>
+    [MemoryPackable]
+    internal partial record LegacyRecordCallRequest : XFramework.Domain.Shared.Contracts.Requests.RequestBase
+    {
+        public Guid CallId { get; set; }
+        public Guid ThreadId { get; set; }
+        public Guid CallerId { get; set; }
+        public DateTimeOffset? ConnectedAt { get; set; }
+        public DateTimeOffset EndedAt { get; set; }
+        public bool Video { get; set; }
+    }
+
+    /// <summary>A two-member conversation with its direct-thread index, as a direct call sees it.</summary>
+    private sealed record CallScenario(Guid Tenant, Guid Caller, Guid Peer, Guid ThreadId, InMemoryDataContext Context,
+        MessageThreadMember CallerMember, MessageThreadMember PeerMember, MessageDirectThread Direct)
+    {
+        public RecordCallRequest Request(bool video = false, TimeSpan? connectedFor = null)
+        {
+            var end = DateTimeOffset.UtcNow;
+            return new RecordCallRequest
+            {
+                CallId = Guid.NewGuid(), ThreadId = ThreadId, CallerId = Caller, ConnectedAt = end - connectedFor, EndedAt = end,
+                Video = video, AcceptedPeerId = Peer, Metadata = new() { RequestedTenantId = Tenant }
+            };
+        }
+
+        public async Task<Result> RecordAsync(RecordCallRequest request, IDataContext? data = null)
+        {
+            var service = CreateService(data ?? Context);
+            TrustedContext.Value = new FakeTrustedServiceInvocationResolver(Tenant,
+                serviceName: XFramework.Domain.Shared.ServiceIdentity.XFrameworkServiceNames.Yap).Current;
+            return await service.RecordCallAsync(request);
+        }
+    }
+
+    private static CallScenario DirectCall(bool directRecord = true)
+    {
+        var tenant = Guid.NewGuid(); var caller = Guid.NewGuid(); var peer = Guid.NewGuid();
+        var conversation = Thread(Guid.NewGuid(), tenant); conversation.EncryptionRequired = true;
+        var callerMember = Member(Guid.NewGuid(), conversation.Id, caller, tenant);
+        var peerMember = Member(Guid.NewGuid(), conversation.Id, peer, tenant);
+        var ordered = caller.CompareTo(peer) <= 0;
+        var direct = new MessageDirectThread
+        {
+            Id = Guid.NewGuid(), TenantId = tenant, MessageThreadId = conversation.Id, IsEnabled = true,
+            FirstCredentialId = ordered ? caller : peer, SecondCredentialId = ordered ? peer : caller,
+            CreatedAt = DateTime.UtcNow, ConcurrencyStamp = Guid.NewGuid()
+        };
+        var context = new InMemoryDataContext();
+        context.Seed(conversation, callerMember, peerMember);
+        if (directRecord) context.Seed(direct);
+        return new(tenant, caller, peer, conversation.Id, context, callerMember, peerMember, direct);
+    }
+
+    /// <summary>The accepted peer may decide one fixed label, and is otherwise written nowhere.</summary>
+    private static void AssertPeerUndisclosed(CallScenario call)
+    {
+        var message = call.Context.Set<Message>().Single();
+        var outbox = string.Join('\n', call.Context.Set<MessageOutboxEvent>().Select(x => x.PayloadJson + x.ActorCredentialId + x.AggregateId));
+        foreach (var format in new[] { "D", "N", "B" })
+        {
+            var id = call.Peer.ToString(format);
+            Assert.That(message.Text, Does.Not.Contain(id).IgnoreCase);
+            Assert.That(message.TemplateVariablesJson, Does.Not.Contain(id).IgnoreCase);
+            Assert.That(outbox, Does.Not.Contain(id).IgnoreCase);
+        }
+        using var variables = JsonDocument.Parse(message.TemplateVariablesJson!);
+        Assert.That(variables.RootElement.EnumerateObject().Select(x => x.Name), Is.EquivalentTo(new[] { "ConnectedAt", "EndedAt", "Video" }));
+    }
+
+    /// <summary>The direct-thread index is unreachable: an operational failure, not an answer.</summary>
+    private sealed class FailingDirectIndex(IDataContext inner) : IDataContext
+    {
+        public IRemoteQuery<T> Query<T>() where T : class =>
+            typeof(T) == typeof(MessageDirectThread) ? throw new TimeoutException("Synthetic index outage.") : inner.Query<T>();
+        public void Add<T>(T entity) where T : class => inner.Add(entity);
+        public void Update<T>(T entity) where T : class => inner.Update(entity);
+        public void Remove<T>(T entity) where T : class => inner.Remove(entity);
+        public Task<DataContextResult> SaveChangesAsync(CancellationToken ct = default) => inner.SaveChangesAsync(ct);
     }
 
     [Test]

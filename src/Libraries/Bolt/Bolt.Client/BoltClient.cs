@@ -720,29 +720,60 @@ public sealed partial class BoltClient : IAsyncDisposable
                 _config.EnableBatching);
             ObserveConnection(conn);
 
-            // Registration send and ACK share one transport-attempt deadline.
+            // Registration send and every ACK read share one transport-attempt deadline.
             using var regWriter = new RentedBufferWriter(256);
             BoltCodec.WriteRegister(regWriter, _clientId, _clientName);
-            await transport.SendAsync(regWriter.WrittenMemory, registrationCts.Token);
-
-            var ackBuffer = ArrayPool<byte>.Shared.Rent(BoltCodec.RegisterAckSize);
             try
             {
-                var (ackBytes, _) = await transport.ReceiveAsync(ackBuffer, registrationCts.Token);
+                await transport.SendAsync(regWriter.WrittenMemory, registrationCts.Token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw RegistrationTransportFailed();
+            }
+
+            // One spare byte detects surplus without reading an unbounded message.
+            const int ackCapacity = BoltCodec.RegisterAckSize + 1;
+            var ackBuffer = ArrayPool<byte>.Shared.Rent(ackCapacity);
+            try
+            {
+                var ackBytes = 0;
+                var endOfMessage = false;
+                while (!endOfMessage)
+                {
+                    int read;
+                    try
+                    {
+                        (read, endOfMessage) = await transport.ReceiveAsync(
+                            ackBuffer.AsMemory(ackBytes, ackCapacity - ackBytes),
+                            registrationCts.Token);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        throw RegistrationTransportFailed();
+                    }
+
+                    ackBytes += read;
+                    if (ackBytes > BoltCodec.RegisterAckSize)
+                        throw InvalidRegistrationAck();
+                }
+
+                // Exactly four bytes ending the message; truncation, surplus and bad flags are invalid.
                 if (!BoltCodec.TryReadRegisterAck(
                         ackBuffer.AsSpan(0, ackBytes),
                         out var registrationAccepted,
                         out var serverWireVersion))
                 {
-                    throw new InvalidOperationException("Server returned an invalid Bolt registration acknowledgement.");
+                    throw InvalidRegistrationAck();
                 }
                 if (serverWireVersion != BoltCodec.WireVersion)
                 {
-                    throw new InvalidOperationException(
+                    throw new BoltConnectException(
+                        BoltConnectFailure.AckVersion,
                         $"Bolt wire version mismatch. Client requires {BoltCodec.WireVersion}, server reported {serverWireVersion}.");
                 }
                 if (!registrationAccepted)
-                    throw new InvalidOperationException("Server rejected registration");
+                    throw new BoltConnectException(BoltConnectFailure.AckRejected, "Server rejected registration");
             }
             finally
             {
@@ -758,7 +789,7 @@ public sealed partial class BoltClient : IAsyncDisposable
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
             await DisposeFailedTransportAsync(transport, registrationCts.Token);
-            throw new TimeoutException(
+            throw new BoltConnectTimeoutException(
                 $"Bolt registration timed out after {_config.TransportAttemptTimeoutMs} ms.",
                 ex);
         }
@@ -768,6 +799,13 @@ public sealed partial class BoltClient : IAsyncDisposable
             throw;
         }
     }
+
+    private static BoltConnectException InvalidRegistrationAck() =>
+        new(BoltConnectFailure.AckInvalid, "Server returned an invalid Bolt registration acknowledgement.");
+
+    // Raw transport errors can carry endpoint or credential text, so only the code survives.
+    private static BoltConnectException RegistrationTransportFailed() =>
+        new(BoltConnectFailure.AckInvalid, "Bolt registration ended before a valid acknowledgement.");
 
     private static async ValueTask DisposeFailedTransportAsync(
         IBoltConnection transport,

@@ -22,6 +22,7 @@ public sealed class BoltTransportNegotiator
     {
         var endpoint = serverUri.GetLeftPart(UriPartial.Path);
         string? failure = null;
+        BoltConnectFailure? failureCode = null;
         foreach (var transport in options.PreferredTransports)
         {
             try
@@ -46,6 +47,7 @@ public sealed class BoltTransportNegotiator
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 failure = "Timeout";
+                failureCode = BoltConnectFailure.UpgradeTimeout;
                 _logger.LogDebug("Transport {Transport} timed out, trying next", transport);
             }
             catch (OperationCanceledException) { throw; }
@@ -55,11 +57,17 @@ public sealed class BoltTransportNegotiator
                 failure = ex is WebSocketException socket
                     ? $"{ex.GetType().Name} ({socket.WebSocketErrorCode})"
                     : ex.GetType().Name;
+                // Classified by exception type at this branch only, never by its message.
+                failureCode = ex is WebSocketException
+                    ? BoltConnectFailure.UpgradeSocket
+                    : BoltConnectFailure.UpgradeFailed;
                 _logger.LogDebug("Transport {Transport} failed ({Failure}), trying next", transport, failure);
             }
         }
 
-        throw new InvalidOperationException(
+        // The message text is unchanged for existing callers; the typed code is the supported contract.
+        throw new BoltConnectException(
+            failureCode ?? BoltConnectFailure.UpgradeUnavailable,
             $"All transports failed for {endpoint}. Tried: {string.Join(", ", options.PreferredTransports)}. Failure: {failure ?? "Unavailable"}");
     }
 
@@ -95,6 +103,11 @@ public sealed class BoltTransportNegotiator
 
         try
         {
+            if (options.ConfigureWebSocket is { } configure)
+            {
+                if (OperatingSystem.IsBrowser()) throw new NotSupportedException("Native WebSocket configuration is unavailable in a browser.");
+                await configure(ws.Options, ct);
+            }
             await ws.ConnectAsync(wsUri, ct);
             return new WebSocketBoltConnection(ws);
         }
@@ -124,4 +137,87 @@ public sealed class BoltTransportNegotiator
         builder.Query = prefix + $"{Uri.EscapeDataString(name)}={Uri.EscapeDataString(value)}";
         return builder.Uri;
     }
+}
+
+/// <summary>
+/// Closed set of Bolt connect failures, decided where each failure happens. A code carries no
+/// endpoint, credential, identifier or raw error text, so callers can report it as is.
+/// </summary>
+public enum BoltConnectFailure
+{
+    /// <summary>The transport upgrade did not finish within its attempt deadline.</summary>
+    UpgradeTimeout = 1,
+
+    /// <summary>The WebSocket upgrade failed (refused, closed or rejected by the server).</summary>
+    UpgradeSocket = 2,
+
+    /// <summary>No configured transport is available on this platform.</summary>
+    UpgradeUnavailable = 3,
+
+    /// <summary>The upgrade failed for any other reason (credential provider, socket setup).</summary>
+    UpgradeFailed = 4,
+
+    /// <summary>No exact, well-formed four-byte registration acknowledgement arrived
+    /// (malformed, truncated, surplus bytes, invalid flag, or the transport closed or failed first).</summary>
+    AckInvalid = 5,
+
+    /// <summary>The server acknowledged with a different Bolt wire version.</summary>
+    AckVersion = 6,
+
+    /// <summary>The server sent a well-formed negative registration acknowledgement.</summary>
+    AckRejected = 7,
+
+    /// <summary>Registration send plus acknowledgement did not finish within the acknowledgement deadline.</summary>
+    AckTimeout = 8,
+}
+
+/// <summary>Implemented by every exception that carries a <see cref="BoltConnectFailure"/>.</summary>
+public interface IBoltConnectFailure
+{
+    BoltConnectFailure Failure { get; }
+}
+
+public static class BoltConnectFailureCodes
+{
+    /// <summary>The fixed, identifier-free diagnostic code for a failure.</summary>
+    public static string ToCode(this BoltConnectFailure failure) => failure switch
+    {
+        BoltConnectFailure.UpgradeTimeout => "upgrade_timeout",
+        BoltConnectFailure.UpgradeSocket => "upgrade_socket",
+        BoltConnectFailure.UpgradeUnavailable => "upgrade_unavailable",
+        BoltConnectFailure.UpgradeFailed => "upgrade_failed",
+        BoltConnectFailure.AckInvalid => "ack_invalid",
+        BoltConnectFailure.AckVersion => "ack_version",
+        BoltConnectFailure.AckRejected => "ack_rejected",
+        BoltConnectFailure.AckTimeout => "ack_timeout",
+        _ => "upgrade_failed",
+    };
+
+    /// <summary>The typed failure carried by <paramref name="exception"/>, or null when it has none.</summary>
+    public static BoltConnectFailure? GetBoltConnectFailure(this Exception? exception) =>
+        exception is IBoltConnectFailure typed ? typed.Failure : null;
+}
+
+/// <summary>
+/// A classified upgrade or registration failure. Derives from InvalidOperationException so
+/// existing callers keep working; read <see cref="Failure"/> instead of the message.
+/// </summary>
+public sealed class BoltConnectException : InvalidOperationException, IBoltConnectFailure
+{
+    public BoltConnectException(BoltConnectFailure failure, string message)
+        : base(message) => Failure = failure;
+
+    public BoltConnectFailure Failure { get; }
+}
+
+/// <summary>
+/// The registration acknowledgement deadline expired (<see cref="BoltConnectFailure.AckTimeout"/>).
+/// Derives from TimeoutException to keep the existing timeout semantics.
+/// </summary>
+public sealed class BoltConnectTimeoutException : TimeoutException, IBoltConnectFailure
+{
+    public BoltConnectTimeoutException(string message, Exception? innerException)
+        : base(message, innerException) { }
+
+    public BoltConnectFailure Failure => BoltConnectFailure.AckTimeout;
 }

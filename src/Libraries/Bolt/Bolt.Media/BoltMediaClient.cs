@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
 using Bolt.Client;
@@ -459,7 +460,8 @@ public sealed class BoltMediaClient : IAsyncDisposable
         _ = HandleCallSignalAsync(header);
     }
 
-    private async Task RemoveRemoteStreamAsync(Guid callId, Guid streamId)
+    /// <summary>Retire an ended/replaced receive stream and its feedback timer. The host owns roster admission.</summary>
+    public async Task RemoveRemoteStreamAsync(Guid callId, Guid streamId)
     {
         if (!_mediaStreams.TryGetValue(streamId, out var stream) || stream.CallId != callId) return;
         if (!_mediaStreams.TryRemove(new KeyValuePair<Guid, BoltMediaStream>(streamId, stream))) return;
@@ -471,6 +473,17 @@ public sealed class BoltMediaClient : IAsyncDisposable
             try { await controller.DisposeAsync(); }
             catch (Exception ex) { _logger.LogWarning(ex, "Failed to dispose ended bitrate controller {StreamId}", streamId); }
         }
+    }
+
+    /// <summary>Stop publishing a stream before replacing its codec or geometry.
+    /// The relay verifies ownership and retires the old route before the next config.</summary>
+    public async Task RetireLocalStreamAsync(Guid callId, Guid streamId, CancellationToken ct = default)
+    {
+        if (!_mediaStreams.TryGetValue(streamId, out var stream) || stream.CallId != callId) return;
+        var writer = new ArrayBufferWriter<byte>();
+        BoltCodec.WriteCallSignal(writer, callId, SignalType.StreamEnded, streamId.ToByteArray());
+        await _client.GetPrimaryConnection().SendAsync(writer.WrittenMemory, ct);
+        await RemoveRemoteStreamAsync(callId, streamId);
     }
 
     private async Task HandleCallSignalAsync(CallSignalHeader header)

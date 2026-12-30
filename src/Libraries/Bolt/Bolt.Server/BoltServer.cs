@@ -2583,6 +2583,14 @@ public sealed partial class BoltServer : IDisposable
             return;
         }
 
+        if (header.SignalType == SignalType.StreamEnded)
+        {
+            if (header.PayloadLength == 16)
+                await RetireOwnedMediaStreamAsync(sender, header.CallId,
+                    new Guid(buffer.AsSpan(header.PayloadOffset, 16)), ct);
+            return;
+        }
+
         // Group consent and direct transport negotiation are still experimental.
         if (_activeCalls.TryGetValue(header.CallId, out var group) && group.HostManagedGroup)
         {

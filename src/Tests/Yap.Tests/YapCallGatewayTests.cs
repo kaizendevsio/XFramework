@@ -84,6 +84,115 @@ public sealed partial class YapCallGatewayTests
         Assert.That(item.ThreadId, Is.EqualTo(f.Thread));
         Assert.That(item.ConnectedAt, Is.Null);
         Assert.That(item.EndedAt, Is.LessThanOrEqualTo(DateTimeOffset.UtcNow));
+        Assert.That(item.AcceptedPeerId, Is.Null, "nobody answered, so history may only say missed");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task History_SoleInvitedPeerAcceptedThenFailed_CarriesThatAuthenticatedAcceptanceOnly(bool video)
+    {
+        await using var f = await Fixture.CreateAsync(groupLifecycle: true);
+        var room = await f.Gateway.StartGroupAsync(f.Alice, f.Thread, [f.BobId], deviceId: f.AliceDevice, videoRequested: video);
+        // The caller's own acceptance, implicit at start and then repeated, is never what history learns.
+        await f.Gateway.AcceptGroupAsync(f.Alice, room.Id, deviceId: f.AliceDevice);
+        var accepted = await f.Gateway.AcceptGroupAsync(f.Bob, room.Id, deviceId: f.BobDevice);
+        // Acceptance admits no media: connecting still needs this session, and ready still needs a registered socket.
+        Assert.That(Assert.ThrowsAsync<YapApiException>(() => f.Gateway.ConnectGroupAsync(OtherSession(f.Bob), room.Id))!.Status, Is.EqualTo(403));
+        Assert.That(Assert.ThrowsAsync<YapApiException>(() => f.Gateway.ReadyGroupAsync(f.Bob, room.Id, revision: accepted.Revision))!.Status, Is.EqualTo(409));
+        Assert.That(accepted.Participants.All(x => !x.Ready), Is.True);
+        await f.Gateway.LeaveGroupAsync(f.Bob, room.Id);
+        var item = await SingleHistoryAsync(f);
+        Assert.Multiple(() =>
+        {
+            Assert.That(item.CallId, Is.EqualTo(room.Id));
+            Assert.That(item.CallerId, Is.EqualTo(room.CallerId));
+            Assert.That(item.ConnectedAt, Is.Null, "a call that never had two ready seats never connected");
+            Assert.That(item.Video, Is.EqualTo(video));
+            Assert.That(item.AcceptedPeerId, Is.EqualTo(f.BobId));
+        });
+    }
+
+    [Test]
+    public async Task History_CallerAcceptingTheirOwnCall_IsNeverCountedAsAnswered()
+    {
+        await using var f = await Fixture.CreateAsync(groupLifecycle: true);
+        var room = await f.Gateway.StartGroupAsync(f.Alice, f.Thread, [f.BobId], deviceId: f.AliceDevice);
+        await f.Gateway.AcceptGroupAsync(f.Alice, room.Id, deviceId: f.AliceDevice);
+        await f.Gateway.LeaveGroupAsync(f.Alice, room.Id);
+        Assert.That((await SingleHistoryAsync(f)).AcceptedPeerId, Is.Null);
+    }
+
+    [Test]
+    public async Task History_LargerInvitation_NeverCarriesAnAcceptedPeer()
+    {
+        await using var f = await Fixture.CreateAsync(groupLifecycle: true);
+        var room = await f.Gateway.StartGroupAsync(f.Alice, f.Thread, [f.BobId, f.CharlieId], deviceId: f.AliceDevice);
+        await f.Gateway.AcceptGroupAsync(f.Bob, room.Id, deviceId: f.BobDevice);
+        await f.Gateway.LeaveGroupAsync(f.Alice, room.Id);
+        await f.Gateway.LeaveGroupAsync(f.Bob, room.Id);
+        var item = await SingleHistoryAsync(f);
+        Assert.That(item.ConnectedAt, Is.Null);
+        Assert.That(item.AcceptedPeerId, Is.Null, "only a sole invited peer can ever make a direct-call outcome");
+    }
+
+    [Test]
+    public async Task History_ConcurrentLeaveAndDisconnect_WritesExactlyOneRecord()
+    {
+        await using var f = await Fixture.CreateAsync(groupLifecycle: true);
+        var room = await f.Gateway.StartGroupAsync(f.Alice, f.Thread, [f.BobId], deviceId: f.AliceDevice);
+        await f.Gateway.AcceptGroupAsync(f.Bob, room.Id, deviceId: f.BobDevice);
+        var groups = (System.Collections.IDictionary)typeof(YapCallGateway)
+            .GetField("groups", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(f.Gateway)!;
+        var state = groups[room.Id]!;
+        var departed = typeof(YapCallGateway).GetMethod("GroupParticipantDeparted", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        // A leave that loses the race finds the call already ended (404); that is the existing answer, not a fault.
+        async Task LeaveAsync(ClaimsPrincipal user)
+        {
+            try { await f.Gateway.LeaveGroupAsync(user, room.Id); }
+            catch (YapApiException error) when (error.Status == 404) { }
+        }
+        await Task.WhenAll(
+            Task.Run(() => LeaveAsync(f.Alice)),
+            Task.Run(() => LeaveAsync(f.Bob)),
+            Task.Run(() => departed.Invoke(f.Gateway, [new BoltGroupDeparture(room.Id, YapCallGateway.ClientId(room.Id, f.BobId), BoltGroupDepartureReason.Left)])));
+        Assert.That(groups.Contains(room.Id), Is.False);
+        Assert.That(state.GetType().GetField("AcceptedPeer")!.GetValue(state), Is.EqualTo(f.BobId));
+        var item = await SingleHistoryAsync(f);
+        for (var n = 0; n < 5; n++) { await f.Gateway.FlushCallHistoryAsync(); await Task.Delay(20); }
+        Assert.That(f.History, Has.Count.EqualTo(1));
+        Assert.That(item.AcceptedPeerId, Is.EqualTo(f.BobId));
+    }
+
+    [Test]
+    public async Task History_TwoReadySeats_KeepTheConnectedTime()
+    {
+        await using var f = await Fixture.CreateAsync(groupLifecycle: true);
+        await using (var call = await LiveCall.StartAsync(f))
+            await f.Gateway.LeaveGroupAsync(f.Alice, call.Id);
+        var item = await SingleHistoryAsync(f);
+        Assert.That(item.ConnectedAt, Is.Not.Null, "two ready seats remain the only thing that makes a call connected");
+        Assert.That(item.ConnectedAt, Is.LessThanOrEqualTo(item.EndedAt));
+    }
+
+    [TestCase("Voice call (answered, did not connect)", false)]
+    [TestCase("Video call (answered, did not connect)", true)]
+    public void AnsweredButUnconnectedLabel_IsNeitherMissedNorTimedForEitherParty(string label, bool video)
+    {
+        foreach (var mine in new[] { true, false })
+        {
+            var message = new ChatMessage { IsCallSummary = true, Text = label, Mine = mine };
+            Assert.That(CallHistory.Direction(message), Is.EqualTo(mine ? CallDirection.Outgoing : CallDirection.Incoming));
+            Assert.That(CallHistory.Duration(message), Is.Null);
+            Assert.That(CallHistory.IsVideo(message), Is.EqualTo(video));
+            Assert.That(CallHistory.Label(message), Is.EqualTo(label));
+        }
+    }
+
+    private static async Task<RecordCallRequest> SingleHistoryAsync(Fixture f)
+    {
+        Assert.That(await f.HistoryArrived.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+        await f.Gateway.FlushCallHistoryAsync();
+        return f.History.Single();
     }
 
     [Test]

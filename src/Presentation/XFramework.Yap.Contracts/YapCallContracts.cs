@@ -26,4 +26,4 @@ public sealed record YapGroupMute(bool Muted);
 public sealed record YapGroupVideo(bool Video);
 public sealed record YapGroupReady(long Revision);
 /// <summary>Ask for a resume ticket for the seat this device already holds in the call.</summary>
-public sealed record YapGroupResume(Guid DeviceId);
+public sealed record YapGroupResume(Guid DeviceId, bool FreshEpoch = false);

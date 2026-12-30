@@ -30,6 +30,8 @@ public sealed class YapChatGateway : IDisposable
     private readonly IConfiguration configuration;
     private readonly ILogger<YapChatGateway> logger;
     private readonly BoltServer server;
+    /// <summary>A server-side call subscription succeeded. Carries no identifiers, payload or exception.</summary>
+    internal static readonly EventId CallSubscriptionActive = new(4101, "ChatCallSubscriptionActive");
 
     public YapChatGateway(IServiceScopeFactory scopes, YapSessions sessions, YapCallGateway calls,
         IConfiguration configuration, ILogger<YapChatGateway> logger, ILogger<BoltServer> boltLogger)
@@ -139,6 +141,8 @@ public sealed class YapChatGateway : IDisposable
         connection.Enqueue(new ChatSocketEvent(Guid.NewGuid(), 0, "refresh"));
         using var callEvents = calls.Subscribe(connection.User, value => connection.Enqueue(new ChatSocketEvent(
             Guid.NewGuid(), 0, "call", Body: JsonSerializer.SerializeToElement(value, Json))));
+        // Fixed and identifier-free: only that this connection's call subscription now exists.
+        logger.LogInformation(CallSubscriptionActive, "Chat call subscription active.");
         await session.SubscribeLiveUserEventsAsync(update =>
         {
             connection.Enqueue(update);

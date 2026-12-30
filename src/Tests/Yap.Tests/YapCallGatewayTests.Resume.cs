@@ -23,6 +23,24 @@ namespace Yap.Tests;
 public sealed partial class YapCallGatewayTests
 {
     [Test]
+    public async Task NativeResume_RotatesEpochOnlyOnAuthenticatedAdmission_AndRejectsOldReady()
+    {
+        await using var f = await Fixture.CreateAsync(groupLifecycle: true);
+        await using var call = await LiveCall.StartAsync(f);
+        await call.Bob.DropAsync();
+        await UntilAsync(() => f.Gateway.GroupRoster(f.Alice, call.Id), x => Bob(x).Reconnecting);
+        var resume = await f.Gateway.ResumeGroupAsync(f.Bob, call.Id, f.BobDevice, freshEpoch: true);
+        Assert.That(f.Gateway.GroupRoster(f.Alice, call.Id).Revision, Is.EqualTo(call.Revision), "an unused ticket cannot disrupt the other participants");
+        await using var back = await LiveSocket.ConnectAsync(f.Gateway, f.Bob, resume);
+        var roster = f.Gateway.GroupRoster(f.Alice, call.Id);
+        Assert.That(roster.Revision, Is.EqualTo(call.Revision + 1));
+        Assert.That(roster.Participants.Where(x => !x.Left).All(x => !x.Ready), Is.True, "every sender must acknowledge the new keys");
+        Assert.That(Assert.ThrowsAsync<YapApiException>(() => f.Gateway.ReadyGroupAsync(f.Bob, call.Id, revision: call.Revision))!.Status, Is.EqualTo(409));
+        await f.Gateway.ReadyGroupAsync(f.Bob, call.Id, revision: roster.Revision);
+        Assert.That(Bob(f.Gateway.GroupRoster(f.Alice, call.Id)).Ready, Is.True);
+    }
+
+    [Test]
     public async Task DroppedConnection_HoldsTheSeat_AndTheCallGoesOnForTheOtherParty()
     {
         await using var f = await Fixture.CreateAsync(groupLifecycle: true);

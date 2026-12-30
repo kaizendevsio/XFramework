@@ -17,7 +17,7 @@ namespace Yap.Services;
 /// </summary>
 public sealed partial class YapCallGateway
 {
-    internal async Task<YapCallConnection> ResumeGroupAsync(ClaimsPrincipal user, Guid callId, Guid deviceId, CancellationToken ct = default)
+    internal async Task<YapCallConnection> ResumeGroupAsync(ClaimsPrincipal user, Guid callId, Guid deviceId, CancellationToken ct = default, bool freshEpoch = false)
     {
         RequireGroupLifecycle();
         var (tenant, credential) = Identity(user);
@@ -55,7 +55,7 @@ public sealed partial class YapCallGateway
             var expires = DateTimeOffset.UtcNow.AddSeconds(30);
             if (member.HoldUntil is { } until && until < expires) expires = until;
             tickets[TicketKey(ticket)] = new(callId, tenant, credential, member.Session!, expires, Group: true,
-                Resume: true, DeviceId: member.DeviceId, Generation: member.Generation);
+                Resume: true, DeviceId: member.DeviceId, Generation: member.Generation, FreshEpoch: freshEpoch);
         }
         return new(callId, $"/api/chat/calls/socket?ticket={ticket}", ClientId(callId, credential), "");
     }

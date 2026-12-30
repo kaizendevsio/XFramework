@@ -46,6 +46,14 @@ Read-only Dev inspection found Portal, Wallets, and Storage running .NET 11 prev
 
 No merge or deployment is authorized by this PR-preparation task. A merge to develop can trigger the standard full-stack deployment; coordinate preview preservation before merging. Do not use an administrator merge override for this review-only request.
 
+## Preserving the Dev call and chat preview
+
+Use the develop deployment workflow for both full and Yap-only releases. It builds Bolt, Communications and the gateway from source. Deploy Communications before the gateway when rolling out the appended `AcceptedPeerId` field. A standalone Compose build still publishes the legacy web client.
+
+The workflow stages the complete active YapNext webroot in the isolated Yap build context. It verifies the file set before the build, inside the image build and after startup, then checks the served service-worker manifest. For an authorized empty-host bootstrap, supply the reviewed webroot as `yapnext.tar` at the deployment root with `index.html` at the archive root. Keep a copy outside the container.
+
+For a new client, verify the release and worker assets before updating the `WEBROOT` digest in `scripts/preserve-yapnext.py` and the served manifest checksum in the workflow. The digest is computed from the webroot with `find . -type f -exec sha256sum {} + | LC_ALL=C sort | sha256sum`. Reconcile unexpected changes before retrying. The first rollback snapshot binds the verified preview files read-only over their original images. Keep that snapshot while rollback is needed. Container rollback does not reverse database migrations.
+
 ## Access references
 
 - Portal: `http://xeon-dev:5000`.
