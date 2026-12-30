@@ -185,6 +185,8 @@ public sealed class SendRateLoop
     private int _audioKbps;
     private bool _suspended;
     private int _cpuStrained, _cpuCalm;
+    private double _uplinkLoss;
+    private long? _lastLossReport;
     private int _restarts;
     private int _pathChanged;
     private readonly PictureStart _pictureStart;
@@ -238,6 +240,7 @@ public sealed class SendRateLoop
     {
         if (Interlocked.Exchange(ref _pathChanged, 0) == 1)
         {
+            _lastLossReport = null;
             // Reports from the dead path (or their silence) must not be read as the new path's queue.
             _signals.Clear();
             _pictureStart.PathChanged(nowMs);
@@ -252,6 +255,8 @@ public sealed class SendRateLoop
         var decision = Controller.Update(new SendPathSample(nowMs, pacer.SentKbps, pacer.AudioKbps, pacer.QueueDelayMs,
             pacer.CapacityKbps, pacer.BaseLosses > 0, relay, receiver, transport,
             AudioPacketsPerSecond: (1_000 + Audio.FrameMs - 1) / Audio.FrameMs, AudioRedundancy: AudioRedundancy));
+        if (transport is { } report)
+            decision = decision with { VideoKbps = LimitVideoForLoss(decision.VideoKbps, report) };
         LastDecision = decision;
         Pacer.RateKbps = decision.TotalKbps;
 
@@ -298,5 +303,21 @@ public sealed class SendRateLoop
         _audioKbps = decision.AudioKbps;
         var frameMs = Audio.Update(Controller.CongestionKbps, decision.VideoSuspended, nowMs);
         return new SendRateTick(decision, video, suspend, resume, audio, pacer, relay, receiver, frameMs, transport);
+    }
+
+    // A missing fragment can cost a whole picture even on a fast path. Smooth successive loss
+    // reports over three seconds and limit only the encoder, leaving audio and repair capacity intact.
+    private int LimitVideoForLoss(int budget, TransportSignal report)
+    {
+        if (_lastLossReport is not { } previous || report.ReceivedAtMs - previous > Controller.Options.ReportFreshMs)
+            _uplinkLoss = 0;
+        else if (report.ReceivedAtMs > previous)
+            _uplinkLoss += (report.LossFraction - _uplinkLoss) * Math.Min(1, (report.ReceivedAtMs - previous) / 3000.0);
+        _lastLossReport = report.ReceivedAtMs;
+
+        // Target at most two lost ~800-byte video fragments per second. Below the 360p
+        // minimum, leave further cuts to the congestion controller.
+        const double lossBudgetKbps = 2 * 800 * 8 / 1000.0;
+        return _uplinkLoss > 0 ? (int)Math.Min(budget, Math.Max(250, lossBudgetKbps / _uplinkLoss)) : budget;
     }
 }

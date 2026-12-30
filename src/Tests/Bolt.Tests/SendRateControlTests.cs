@@ -13,6 +13,48 @@ namespace Bolt.Tests;
 public sealed class SendRateControlTests
 {
     [Test]
+    public void BackloggedUplinkAndReceiver_ConfirmAStepDownBeforeTheQueueDrains()
+    {
+        var controller = new SendRateController(6500, new SendRateOptions { MaxTotalKbps = 6500 });
+        for (var now = 0; now < 5000; now += 250)
+            controller.Update(new SendPathSample(now, 6100, 40, 5, 0, false,
+                Receiver: new(now, 5, 6010), Transport: new(now, 5, 0, 0, 6073)));
+
+        // Both ends now measure the bottleneck. A short local queue does not mean it is draining.
+        var step = controller.Update(new SendPathSample(5000, 6100, 40, 52, 0, false,
+            Receiver: new(5000, 890, 1800), Transport: new(5000, 850, 900, 0, 1750)));
+        Assert.That(step.TotalKbps, Is.InRange(1000, 1800));
+        var draining = controller.Update(new SendPathSample(5250, 1500, 40, 5, 0, false,
+            Receiver: new(5250, 850, 1800), Transport: new(5250, 810, -100, 0, 1750)));
+        Assert.That(draining.TotalKbps, Is.EqualTo(step.TotalKbps));
+    }
+
+    [Test]
+    public async Task PersistentDatagramLoss_LimitsPictureSizeWithoutTakingTheVoiceBudget()
+    {
+        await using var pacer = new MediaSendPacer((_, _) => ValueTask.CompletedTask);
+        var loop = new SendRateLoop(pacer, new SendRateController(4800), new VideoRateLadder(6));
+        for (var now = 0; now <= 6000; now += 250)
+        {
+            loop.Signals.OnTransportFeedback(new(now, 10, 0, 0.02, 4500));
+            var tick = loop.Tick(now);
+            if (now == 0) Assert.That(tick.Decision.VideoKbps, Is.GreaterThan(4000), "one report is not sustained loss");
+        }
+        Assert.That(loop.Ladder.Current.BitrateKbps, Is.InRange(250, 1000));
+        Assert.That(loop.LastDecision?.AudioKbps, Is.EqualTo(32));
+        var limited = loop.LastDecision?.VideoKbps;
+        Assert.That(loop.Tick(6250).Decision.VideoKbps, Is.EqualTo(limited), "one report only counts once");
+        for (var now = 6500; now <= 9500; now += 250)
+        {
+            loop.Signals.OnTransportFeedback(new(now, 10, 0, 0, 4500));
+            loop.Tick(now);
+        }
+        Assert.That(loop.LastDecision?.VideoKbps, Is.GreaterThan(limited), "a cleaner path restores the picture budget");
+        loop.PathChanged();
+        Assert.That(loop.Tick(9750).Decision.VideoKbps, Is.GreaterThan(4000));
+    }
+
+    [Test]
     public void DelaySourceChange_DoesNotMakeOneSpikeAStandingQueue()
     {
         var controller = new SendRateController(14911);

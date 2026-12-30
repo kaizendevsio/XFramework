@@ -486,7 +486,12 @@ public sealed class SendRateController
         // transient delay, and must not wait for the standing-queue observation window.
         var relayLimited = relay is { CapacityKbps: > 0 } limited && limited.QueueDelayMs >= _options.HighDelayMs &&
                            _sentAverage > limited.CapacityKbps * 1.2;
-        var overload = delay >= _options.HighDelayMs && (gradient >= OverloadGradientMsPerSecond || jump || starved || relayLimited);
+        // During a step down the dominant delay can switch between reports, resetting the slope.
+        // Both ends backlogged and delivering well below our budget confirm the smaller uplink.
+        var uplinkLimited = transport is { DeliveredKbps: > 0 } up && receiver is { ReceivedKbps: > 0 } down &&
+                            Math.Min(up.QueueDelayMs, down.QueueDelayMs) >= _options.HighDelayMs &&
+                            Math.Max(up.DeliveredKbps, down.ReceivedKbps) * 1.2 < _estimate;
+        var overload = delay >= _options.HighDelayMs && (gradient >= OverloadGradientMsPerSecond || jump || starved || relayLimited || uplinkLimited);
         // GCC's loss half, on the uplink: heavy loss is congestion whatever the delay says.
         var lossy = transport is { } lt && lt.LossFraction > _options.OveruseLossFraction;
         var overuse = baseLost || standing || shedding || overload || lossy || _risingStreak >= RisingSamples;
@@ -498,7 +503,7 @@ public sealed class SendRateController
         // capacity measurement the test is exact (the estimate already fits the link); without one, the delay must
         // not have grown much past where it was when the cut was made.
         var capacityNow = Capacity(sample, relay, receiver, transport);
-        var draining = overuse && now - _lastDecreaseAt < DrainWindowMs && !lossy &&
+        var draining = overuse && now - _lastDecreaseAt < DrainWindowMs && !lossy && !uplinkLimited &&
                        (relay is not { CapacityKbps: > 0 } capacityReport || _estimate <= capacityReport.CapacityKbps * 1.2) &&
                        (delay <= _delayAtDecrease + Math.Max(150, _delayAtDecrease / 2) ||
                         capacityNow > 0 && _estimate <= capacityNow * 0.95);
@@ -533,7 +538,7 @@ public sealed class SendRateController
             var deeper = !localOnly && delay >= _options.HighDelayMs * 2 && gradient > 0;
             if (now - _lastDecreaseAt >= _options.HoldAfterDecreaseMs || (deeper && now - _lastDecreaseAt >= _options.HoldAfterDecreaseMs / 2))
                 Decrease(now, localOnly ? sample with { LocalCapacityKbps = 0 } : sample, relay, receiver, delay,
-                    severe: !localOnly && (baseLost || overload || lossy || _cutStreak > 0), transport);
+                    severe: !localOnly && (baseLost || overload || lossy || _cutStreak > 0), transport, uplinkLimited);
         }
         else if (calm)
         {
@@ -664,7 +669,7 @@ public sealed class SendRateController
     /// first cut: cut to the link. Otherwise (the first sign of a standing or growing queue, which a single TCP stall
     /// also produces) at most a quarter goes, and a path that turns calm again loses nothing more.</param>
     private void Decrease(long now, in SendPathSample sample, RelaySignal? relay, ReceiverSignal? receiver, int delay, bool severe,
-        TransportSignal? transport = null)
+        TransportSignal? transport, bool uplinkLimited)
     {
         var capacity = Capacity(sample, relay, receiver, transport);
         var measured = capacity > 0;
@@ -692,7 +697,7 @@ public sealed class SendRateController
         // First congestion can be a browser stall whose short observation window reports almost
         // no throughput. Limit those first cuts, but keep cutting directly to a backlogged relay's
         // measured bottleneck or a heavily lossy uplink: protection must not prolong confirmed overload.
-        if (now - _firstCongestionAt < StartupCutWindowMs && relay is not { CapacityKbps: > 0 } &&
+        if (now - _firstCongestionAt < StartupCutWindowMs && !uplinkLimited && relay is not { CapacityKbps: > 0 } &&
             (transport?.LossFraction ?? 0) <= _options.OveruseLossFraction)
             next = Math.Max(next, _estimate * 0.5);
         var beforeCut = _estimate;
