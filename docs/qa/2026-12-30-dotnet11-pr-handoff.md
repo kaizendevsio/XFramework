@@ -1,5 +1,7 @@
 # .NET 11 branch review and handoff
 
+PR [#623](https://github.com/kaizendevsio/XFramework/pull/623) targets `develop` and is ready for review (not draft), as requested by the owner. At creation GitHub reported no merge conflicts; CI was pending. Recheck both before merging.
+
 ## Source of truth
 
 Continue from branch `codex/dotnet11-spending-tenant`, based on develop commit `31951d870123a63660dd53654077b839ef9ca3e1`.
@@ -57,4 +59,4 @@ These are environment references, not permission to change infrastructure. Verif
 
 ## Next agent prompt
 
-Continue XFramework from `codex/dotnet11-spending-tenant`, not an older .NET 10 worktree. First fetch origin, inspect status, compare the PR head with develop, and preserve all newer local or remote work. Review this document, the upgrade validation snapshot, and `src/Presentation/XFramework.Spending.Shared/UI-HANDOFF.md` (later Spending implementation details supersede the original plan). POS and Inventario source builds and API tests pass on .NET 11, but their Dev containers have not yet been upgraded. Review the draft PR and CI before requesting a merge; check live deployment provenance before any rollout. Dev/staging releases require builds, health checks, and focused smoke tests, not a broad production suite gate. Full production verification is still required before production. Do not weaken branch protection or treat Dev checks as production sign-off.
+Continue XFramework from `codex/dotnet11-spending-tenant`, not an older .NET 10 worktree. First fetch origin, inspect status, compare PR #623's head with develop, and preserve all newer local or remote work. Review this document, the upgrade validation snapshot, and `src/Presentation/XFramework.Spending.Shared/UI-HANDOFF.md` (later Spending implementation details supersede the original plan). POS and Inventario source builds and API tests pass on .NET 11, but their Dev containers have not yet been upgraded. Review the PR and CI before requesting a merge; check live deployment provenance before any rollout. Dev/staging releases require builds, health checks, and focused smoke tests, not a broad production suite gate. Full production verification is still required before production. Do not weaken branch protection or treat Dev checks as production sign-off.
