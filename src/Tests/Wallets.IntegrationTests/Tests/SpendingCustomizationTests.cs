@@ -79,12 +79,13 @@ public sealed class SpendingCustomizationTests : WalletsTestBase
         updated.Response.Preferences.HideAmounts.Should().BeTrue();
     }
 
-    [Test]
-    public async Task Record_Backdates_RetriesOnce_AndAnnotationsNeverRepostMoney()
+    [TestCase(1000)]
+    [TestCase(20)]
+    public async Task Record_Backdates_RetriesOnce_AndAnnotationsNeverRepostMoney(int startingBalance)
     {
         var owner = await SeedCredential();
         var other = await SeedCredential();
-        var wallet = await SeedWallet(owner.Id, 1000m);
+        var wallet = await SeedWallet(owner.Id, startingBalance);
         await using (var setup = CreateDbContext())
         {
             var currency = new CurrencyType { Id = Guid.NewGuid(), TenantId = WalletsTestFixture.TestTenantId, Name = "US Dollar", CurrencyIsoCode3 = "USD", IsEnabled = true };
@@ -107,7 +108,7 @@ public sealed class SpendingCustomizationTests : WalletsTestBase
             retry.Response!.EntryId.Should().Be(first.Response!.EntryId);
             entryId = first.Response.EntryId;
             var changed = await WalletsTestFixture.ServiceWrapper.RecordSpendingEntry(command with { Note = "Changed intent" });
-            changed.IsSuccess.Should().BeFalse();
+            changed.HttpStatusCode.Should().Be(HttpStatusCode.Conflict);
             var month = new DateTime(date.Year, date.Month, 1, 0, 0, 0, DateTimeKind.Utc);
             var list = await WalletsTestFixture.ServiceWrapper.WalletSpendingActivity(new() { From = month, To = month.AddMonths(1), Metadata = CreateMetadata() });
             list.Response!.Items.Should().ContainSingle(x => x.Id == entryId && x.EffectiveAt == date && x.Note == "Lunch");
@@ -118,7 +119,7 @@ public sealed class SpendingCustomizationTests : WalletsTestBase
             var oldMonth = await WalletsTestFixture.ServiceWrapper.WalletSpendingActivity(new() { From = month, To = month.AddMonths(1), Metadata = CreateMetadata() });
             oldMonth.Response!.Items.Should().BeEmpty();
             await using var db = CreateDbContext();
-            (await db.Set<Wallet>().SingleAsync(x => x.Id == wallet.Id)).Balance.Should().Be(987.66m);
+            (await db.Set<Wallet>().SingleAsync(x => x.Id == wallet.Id)).Balance.Should().Be(startingBalance - command.Amount);
         }
         using (WalletsTestFixture.PushActor(other.Id))
         {

@@ -47,6 +47,27 @@ public sealed class SpendingReceiptStorageTests : StorageIntegrationTestBase
     }
 
     [Test]
+    public async Task GenericMutations_ReceiptFile_RejectClaimDeleteAndRestore()
+    {
+        var owner = Guid.NewGuid();
+        var entry = Guid.NewGuid();
+        await using var db = CreateDbContext();
+        var wallets = Service(db, owner);
+        var portal = Service(db, owner, caller: XFrameworkServiceNames.Portal);
+        var upload = await wallets.UploadSpendingReceiptFileAsync(new() { Metadata = CreateMetadata(), EntryId = entry, Bytes = ReceiptTestImages.Png() });
+        upload.IsSuccess.Should().BeTrue(upload.Message);
+        var id = upload.Data!.Id;
+
+        (await portal.ClaimFileAsync(new() { Metadata = CreateMetadata(), StorageFileId = id })).StatusCode.Should().Be(403);
+        (await portal.DeleteFileAsync(new() { Metadata = CreateMetadata(), StorageFileId = id })).StatusCode.Should().Be(403);
+        (await db.Set<StorageFile>().AsNoTracking().SingleAsync(f => f.Id == id)).UnclaimedUntil.Should().NotBeNull();
+
+        (await wallets.DeleteSpendingReceiptFileAsync(new() { Metadata = CreateMetadata(), EntryId = entry, StorageFileId = id })).IsSuccess.Should().BeTrue();
+        (await portal.RestoreFileAsync(new() { Metadata = CreateMetadata(), StorageFileId = id })).StatusCode.Should().Be(403);
+        (await db.Set<StorageFile>().AnyAsync(f => f.Id == id)).Should().BeFalse();
+    }
+
+    [Test]
     public async Task OtherActor_OrWrongEntry_CannotOpenClaimOrDelete_AndGenericUrlRefusesReceipts()
     {
         var owner = Guid.NewGuid();

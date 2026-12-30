@@ -84,9 +84,9 @@ public sealed partial class StorageService
     public async Task<Result<StorageFileResponse>> ClaimSpendingReceiptFileAsync(
         ClaimSpendingReceiptFileRequest request, CancellationToken ct = default)
     {
-        var file = await FindReceiptFileAsync(request.StorageFileId, request.EntryId, request.Metadata, tracking: false, ct);
+        var file = await FindReceiptFileAsync(request.StorageFileId, request.EntryId, request.Metadata, tracking: true, ct);
         if (file is null) return Result<StorageFileResponse>.NotFound("Receipt photo not found");
-        return await ClaimFileAsync(new ClaimStorageFileRequest { Metadata = request.Metadata, StorageFileId = file.Id }, ct);
+        return await ClaimFileCoreAsync(file, ct);
     }
 
     public async Task<Result> DeleteSpendingReceiptFileAsync(

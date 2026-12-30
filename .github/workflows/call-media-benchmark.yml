@@ -46,7 +46,7 @@ jobs:
   run:
     name: Modeled ${{ matrix.scenario }} ${{ matrix.profile }}
     if: github.event_name == 'pull_request' || inputs.modeled
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -157,7 +157,7 @@ jobs:
   production:
     name: Production ${{ matrix.scenario }} ${{ matrix.snapshot }}
     if: github.event_name == 'pull_request' || inputs.production
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -177,10 +177,12 @@ jobs:
           path: measured
           persist-credentials: false
 
-      - name: Set up .NET 11
+      - name: Set up .NET for current and baseline snapshots
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 11.x
+          dotnet-version: |
+            10.x
+            11.x
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -193,11 +195,16 @@ jobs:
         run: |
           set -euo pipefail
           (cd measured/src/Libraries/Bolt/Bolt.Rtc/sidecar && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/bolt-rtc" .)
-          dotnet workload install wasm-tools --skip-manifest-update
+          # The production baseline still targets .NET 10. Keep its original projects intact.
+          tests=measured/src/Tests/Bolt.Rtc.IntegrationTests
+          tfm=$(dotnet msbuild "$tests/Bolt.Rtc.IntegrationTests.csproj" -getProperty:TargetFramework)
+          workload=wasm-tools
+          if [[ "$tfm" == net10.0 ]]; then workload=wasm-tools-net10; fi
+          dotnet workload install "$workload" --skip-manifest-update
           dotnet publish measured/src/Tests/Bolt.Rtc.CallClient/Bolt.Rtc.CallClient.csproj --configuration Release \
             -p:CALL_CLIENT_AOT=1 -o "$RUNNER_TEMP/call-client"
-          dotnet build measured/src/Tests/Bolt.Rtc.IntegrationTests/Bolt.Rtc.IntegrationTests.csproj --configuration Release
-          pwsh measured/src/Tests/Bolt.Rtc.IntegrationTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
+          dotnet build "$tests/Bolt.Rtc.IntegrationTests.csproj" --configuration Release
+          pwsh "$tests/bin/Release/$tfm/playwright.ps1" install --with-deps chromium
 
       - name: Enable netem and TURN
         shell: bash
