@@ -1,0 +1,83 @@
+@inherits SpendingComponentBase
+@*
+    App-level host for the full-screen photo viewer (outside the tab views, which go inert while it is open). It asks
+    the state for a fresh view URL on every open and step (live URLs are short-lived), retries once if the image fails
+    to load, and goes inert itself while the remove confirmation is showing.
+*@
+@{
+    var entry = State.PhotoViewer is { } v ? State.FindEntry(v.EntryId) : null;
+    var index = State.PhotoViewer?.Index ?? -1;
+    var photo = entry is not null && index >= 0 && index < entry.Photos.Count ? entry.Photos[index] : null;
+}
+@if (photo is not null && entry is not null)
+{
+    <div inert="@(State.PendingConfirm is not null)">
+        <PhotoViewer Url="@(_loadedFor == photo.Id ? _url : null)" Label="@($"Receipt photo {index + 1} of {entry.Photos.Count}")"
+                     Busy="@_removing" Error="@_error" OnClose="State.ClosePhotoViewer" OnRemove="() => RemoveAsync(entry.Id, photo.Id)"
+                     OnStep="State.StepPhotoViewer" OnImageError="() => RetryAsync(entry.Id, photo.Id)" />
+    </div>
+}
+
+@code {
+    private Guid? _loadedFor;
+    private Guid? _loading;
+    private string? _url;
+    private string? _error;
+    private bool _removing;
+    private bool _retried;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (State.PhotoViewer is not { } v || State.FindEntry(v.EntryId) is not { } entry || v.Index >= entry.Photos.Count)
+        {
+            // Closed: forget what was shown, so reopening (even the same photo, even after a failure) loads again.
+            _loadedFor = null;
+            _url = null;
+            _error = null;
+            _retried = false;
+            return;
+        }
+        var photo = entry.Photos[v.Index];
+        if (_loadedFor == photo.Id || _loading == photo.Id) return;
+        _loading = photo.Id;
+        _error = null;
+        _retried = false;
+        try
+        {
+            _url = await State.PhotoUrlAsync(entry.Id, photo.Id);
+            _loadedFor = photo.Id;
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+            _loadedFor = photo.Id;
+            _url = null;
+        }
+        finally { _loading = null; }
+        StateHasChanged();
+    }
+
+    private async Task RetryAsync(Guid entryId, Guid photoId)
+    {
+        State.ForgetPhotoUrl(photoId);
+        if (_retried) { _error = "This photo can't be shown right now."; _url = null; return; }
+        _retried = true;
+        try { _url = await State.PhotoUrlAsync(entryId, photoId); }
+        catch (SpendingException ex) { _error = ex.Message; _url = null; }
+    }
+
+    private async Task RemoveAsync(Guid entryId, Guid photoId)
+    {
+        if (!await State.ConfirmAsync(new ConfirmRequest("Remove this photo?", "It's deleted from this entry. The amount doesn't change.", "Remove", "Keep", Destructive: true)))
+            return;
+        _removing = true;
+        try
+        {
+            await State.RemovePhotoAsync(entryId, photoId);
+            State.ShowToast("Photo removed", "The entry is otherwise unchanged");
+            _loadedFor = null;
+        }
+        catch (SpendingException ex) { _error = ex.Message; }
+        finally { _removing = false; }
+    }
+}

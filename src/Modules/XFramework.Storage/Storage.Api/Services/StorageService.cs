@@ -903,7 +903,7 @@ public sealed partial class StorageService(
         CancellationToken ct = default) => GetDownloadUrlCoreAsync(request, false, ct);
 
     private async Task<Result<StorageDownloadUrlResponse>> GetDownloadUrlCoreAsync(
-        GetStorageDownloadUrlRequest request, bool authorizedChatDownload, CancellationToken ct)
+        GetStorageDownloadUrlRequest request, bool authorizedOwnerDownload, CancellationToken ct)
     {
         var tenantResult = await ResolveTenantIdAsync(request.Metadata, ct);
         if (!tenantResult.IsSuccess)
@@ -919,8 +919,11 @@ public sealed partial class StorageService(
         if (file is null)
             return Result<StorageDownloadUrlResponse>.NotFound("Storage file not found");
 
-        if (file.UploadPurpose == StorageUploadPurposes.ChatAttachment && !authorizedChatDownload)
+        // Owner/purpose-bound files are only served through their owning module's checked path.
+        if (file.UploadPurpose == StorageUploadPurposes.ChatAttachment && !authorizedOwnerDownload)
             return Result<StorageDownloadUrlResponse>.Forbidden("Chat attachments must be downloaded through Communications");
+        if (file.UploadPurpose == StorageUploadPurposes.SpendingReceipt && !authorizedOwnerDownload)
+            return Result<StorageDownloadUrlResponse>.Forbidden("Receipt photos must be opened through Wallets");
 
         var availability = ValidateAvailableFile(file);
         if (!availability.IsSuccess)

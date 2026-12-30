@@ -1032,6 +1032,12 @@ internal sealed class TestStorageServiceWrapper(
     IServiceScopeFactory scopeFactory,
     ITrustedInvocationContextAccessor trusted) : IStorageServiceWrapper
 {
+    // Wallets-only receipt operations; IdentityServer never calls them.
+    public Task<QueryResponse<StorageFileResponse>> UploadSpendingReceiptFile(UploadSpendingReceiptFileRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<QueryResponse<StorageDownloadUrlResponse>> GetSpendingReceiptDownloadUrl(GetSpendingReceiptDownloadUrlRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<CmdResponse> DeleteSpendingReceiptFile(DeleteSpendingReceiptFileRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<QueryResponse<StorageFileResponse>> ClaimSpendingReceiptFile(ClaimSpendingReceiptFileRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+
     public async Task<QueryResponse<StorageFileResponse>> UploadOwnAvatarFile(UploadOwnAvatarFileRequest request, CancellationToken ct = default)
     {
         var metadata = await EnsureStorageUploadMetadata(new()

@@ -1,0 +1,109 @@
+@inherits SpendingComponentBase
+
+@* Every wallet, hidden ones included: order, and a summary of how each one shows up. *@
+@{
+    var wallets = _order ?? State.OrderedWallets.ToList();
+}
+<Navbar Title="Wallet settings" BackTo="@BackTo">
+    <Right>
+        @if (_order is not null)
+        {
+            <button type="button" class="link" disabled="@State.IsSaving" @onclick="SaveOrderAsync">@(State.IsSaving ? "Saving…" : "Done")</button>
+        }
+    </Right>
+</Navbar>
+<div class="page-content">
+    <div class="block-title sp-block-title">
+        <span>Your wallets</span>
+        @if (wallets.Count > 1)
+        {
+            <button type="button" class="link" disabled="@(State.IsSaving || State.Customization is null)" @onclick="ToggleReorder">@(_order is null ? "Reorder" : "Cancel")</button>
+        }
+    </div>
+    <div class="list list-strong inset list-dividers media-list">
+        <ul>
+            @for (var i = 0; i < wallets.Count; i++)
+            {
+                var w = wallets[i];
+                var index = i;
+                var p = State.PresentationOf(w.Id);
+                <li @key="w.Id">
+                    @if (_order is null)
+                    {
+                        <button type="button" class="item-link item-content" @onclick="() => State.OpenWalletEditAsync(w)">
+                            <div class="item-media"><IconBadge Icon="@(p?.Icon ?? "Wallet")" Color="@(p?.Color ?? "#898781")" /></div>
+                            <div class="item-inner">
+                                <div class="item-title-row"><div class="item-title">@w.Name</div><div class="item-after">@w.Currency</div></div>
+                                <div class="item-subtitle">@Describe(w, p)</div>
+                            </div>
+                        </button>
+                    }
+                    else
+                    {
+                        <div class="item-content">
+                            <div class="item-media"><IconBadge Icon="@(p?.Icon ?? "Wallet")" Color="@(p?.Color ?? "#898781")" /></div>
+                            <div class="item-inner">
+                                <div class="item-title">@w.Name</div>
+                                <div class="item-after sp-move">
+                                    <button type="button" class="link icon-only" aria-label="@($"Move {w.Name} up")" disabled="@(index == 0)" @onclick="() => Move(index, -1)"><LucideIcon Name="chevron-up" Size="22" /></button>
+                                    <button type="button" class="link icon-only" aria-label="@($"Move {w.Name} down")" disabled="@(index == wallets.Count - 1)" @onclick="() => Move(index, 1)"><LucideIcon Name="chevron-down" Size="22" /></button>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+    </div>
+    @if (_error is not null)
+    {
+        <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+    }
+    <div class="block-footer sp-footnote">Hidden wallets keep their money but leave Wallets, Activity and Home.</div>
+</div>
+
+@code {
+    [Parameter] public string? BackTo { get; set; }
+
+    private List<SpendingWallet>? _order;
+    private string? _error;
+
+    private string Describe(SpendingWallet w, WalletPresentation? p)
+    {
+        var parts = new List<string> { SpendingInsights.Money(w.Balance, w.Currency) };
+        if (p?.Hidden == true) parts.Add("Hidden");
+        else if (p?.ExcludeFromOverview == true) parts.Add("Not in Home totals");
+        if (State.Preferences.DefaultWalletId == w.Id) parts.Add("Default");
+        return string.Join(", ", parts);
+    }
+
+    private void ToggleReorder()
+    {
+        _error = null;
+        _order = _order is null ? State.OrderedWallets.ToList() : null;
+    }
+
+    private void Move(int index, int step)
+    {
+        if (_order is null) return;
+        var target = index + step;
+        if (target < 0 || target >= _order.Count) return;
+        (_order[index], _order[target]) = (_order[target], _order[index]);
+    }
+
+    private async Task SaveOrderAsync()
+    {
+        if (_order is not { } order) return;
+        try
+        {
+            await State.SaveCustomizationAsync(p => p with { Wallets = WalletLooks.Reordered(p, order) });
+            _order = null;
+            State.ShowToast("Order saved", "Wallets reordered");
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+            _order = null;
+        }
+    }
+}

@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/bolt-rtc .
 
 # linux/amd64 manifests are pinned so deployment provenance includes immutable
 # compiler and runtime roots. Update both digests together during SDK upgrades.
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:493fca072aac81307027cbb7b7c9a82b6e87d222af315504d05dc6530e69b519 AS restore-inputs
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:7913685c883a29dd8ba79da96172f5c6b29ed9be706ebe95935e3ef45f19c9c1 AS restore-inputs
 WORKDIR /inputs
 COPY src/ src/
 # Razor file discovery enables the ASP.NET browser asset pack during restore.
@@ -26,7 +26,7 @@ COPY src/ src/
 RUN find src -type f ! -name '*.csproj' ! -name '*.props' ! -name '*.targets' \
     ! -name '*.config' ! -name 'packages.lock.json' ! -name 'global.json' ! -name '*.razor' -delete
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:493fca072aac81307027cbb7b7c9a82b6e87d222af315504d05dc6530e69b519 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:7913685c883a29dd8ba79da96172f5c6b29ed9be706ebe95935e3ef45f19c9c1 AS build
 ARG PROJECT_PATH
 WORKDIR /src
 
@@ -36,7 +36,7 @@ RUN case "${PROJECT_PATH}" in *XFramework.Yap*) \
     && rm -rf /var/lib/apt/lists/* && dotnet workload install wasm-tools ;; esac
 
 # Copy solution and Directory.* files first for layer caching
-COPY Directory.Packages.props Directory.Build.props* Version.props ./
+COPY global.json Directory.Packages.props Directory.Build.props Version.props ./
 COPY XFramework.slnx ./
 
 # Copy dependency metadata before application sources.
@@ -68,7 +68,7 @@ RUN case "${PROJECT_PATH}" in *XFramework.Portal.csproj) \
 RUN basename "${PROJECT_PATH}" .csproj > /app/publish/.entrypoint
 
 # -- Runtime ---------------------------------------------------
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:68abecb063cf367fdce0a7f0ab5678beaa99f60c7f616df862ca2a51c387d4e7 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:4b8a4aa9ede33b3a99dfe48c6155ccdad29fe3e840adc15b8b8ad7866a5d7153 AS runtime
 WORKDIR /app
 
 # Install curl for health checks and CA tooling for the mounted Bolt Hub trust root.

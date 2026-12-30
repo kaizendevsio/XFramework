@@ -1,13 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
-        <LangVersion>14</LangVersion>
+        <TargetFramework>net11.0</TargetFramework>
+        <!-- These API test hosts do not serve UI assets from referenced web applications. -->
+        <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+        <LangVersion>15</LangVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <IsPackable>false</IsPackable>
         <RootNamespace>Storage.IntegrationTests</RootNamespace>
     </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Real browser-encoded receipt photos (600x900, canvas.toBlob) for the receipt validator tests. -->
+        <None Include="Fixtures\Receipts\*" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" />

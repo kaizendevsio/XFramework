@@ -26,6 +26,9 @@ public class ServicesInstaller : IInstaller
         services.AddHttpContextAccessor();
         services.AddScoped<IWalletFeatureGateService, WalletFeatureGateService>();
         services.AddScoped<IWalletRequestContextResolver, WalletRequestContextResolver>();
+        services.AddScoped<Wallets.Api.Features.Wallets.SpendingActivity.SpendingActivityService>();
+        services.AddScoped<Wallets.Api.Features.Spending.Shared.SpendingCustomizationService>();
+        services.AddScoped<Wallets.Api.Features.Spending.Shared.SpendingPhotoService>();
         services.AddScoped<IWalletFeeCalculator, WalletFeeCalculator>();
         services.AddScoped<IWalletPolicyEvaluator, WalletPolicyEvaluator>();
         services.AddScoped<IWalletLedgerService, WalletLedgerService>();

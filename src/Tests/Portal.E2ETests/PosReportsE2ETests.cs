@@ -84,7 +84,7 @@ public sealed class PosReportsE2ETests : PageTest
         Assets(Path.Combine(presentation, "XFramework.Portal", "wwwroot"), "/pos-fixture-assets");
         Assets(Path.Combine(presentation, "XFramework.Portal.Shared", "wwwroot"), "/pos-fixture-shared");
         Assets(Path.Combine(presentation, "XFramework.Portal.Features.POS", "wwwroot"), "/_content/XFramework.Portal.Features.POS");
-        Assets(Path.Combine(presentation, "XFramework.Portal.Features.POS", "obj", configuration, "net10.0", "scopedcss", "projectbundle"), "/_content/XFramework.Portal.Features.POS");
+        Assets(Path.Combine(presentation, "XFramework.Portal.Features.POS", "obj", configuration, "net11.0", "scopedcss", "projectbundle"), "/_content/XFramework.Portal.Features.POS");
         app.UseAuthentication(); app.UseAuthorization(); app.UseAntiforgery();
         app.MapGet("/_content/XFramework.Portal.Shared/reports/report-export.js", () => Microsoft.AspNetCore.Http.Results.Text(
             "import { exportPdf as realExport } from '/pos-fixture-shared/reports/report-export.js'; export { copyReportLink } from '/pos-fixture-shared/reports/report-export.js'; export function exportPdf(model){window.posPdf=model;return realExport(model);}", "text/javascript"));

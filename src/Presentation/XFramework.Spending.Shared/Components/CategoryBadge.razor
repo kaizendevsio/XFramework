@@ -1,0 +1,26 @@
+@inject SpendingState State
+@* The category's saved icon and colour; built-in look for transfers, adjustments, or before settings load. *@
+@{
+    var definition = Kind is EntryKind.Expense or EntryKind.Income
+        ? (CategoryId is { } id ? State.FindCategory(id) : null) ?? State.CategoryNamed(Category, Kind)
+        : null;
+}
+@if (definition is not null)
+{
+    <IconBadge Icon="@definition.Icon" Color="@definition.Color" Small="@Small" Large="@Large" />
+}
+else
+{
+    var look = SpendingInsights.CategoryStyle(Category, Kind);
+    <span class="sp-badge @(Small ? "sp-badge--sm" : Large ? "sp-badge--lg" : null)" style="--badge-bg:@look.Background;--badge-fg:@look.Foreground" aria-hidden="true">
+        <LucideIcon Name="@look.Icon" Size="@(Small ? 16 : Large ? 28 : 18)" />
+    </span>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Category { get; set; } = string.Empty;
+    [Parameter] public Guid? CategoryId { get; set; }
+    [Parameter] public EntryKind Kind { get; set; } = EntryKind.Expense;
+    [Parameter] public bool Small { get; set; }
+    [Parameter] public bool Large { get; set; }
+}

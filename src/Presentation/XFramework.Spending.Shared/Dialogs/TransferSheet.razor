@@ -1,0 +1,253 @@
+@inherits SpendingComponentBase
+
+<BottomSheet Open="@State.TransferDialogOpen" Title="Move money" Busy="@_saving" OnClose="Close" OnKey="OnKey">
+    <Action>
+        @if (Source is { } s && Target is { } t)
+        {
+            var blocked = Amount <= 0 || Amount > s.AvailableBalance;
+            <button type="button" class="sp-sheet__done @(_done ? "is-done" : null)" disabled="@(blocked || _saving)" @onclick="SaveAsync"
+                    aria-label="@(_canRetry ? "Try moving again" : Amount > 0 ? $"Move {SpendingInsights.Money(Amount, s.Currency)} to {t.Name}" : "Move money")"
+                    title="Move money">
+                @if (_saving && !_done)
+                {
+                    <span class="sp-sheet__done-spinner" role="status" aria-label="Moving"></span>
+                }
+                else
+                {
+                    <LucideIcon Name="@(_canRetry ? "rotate-cw" : "check")" Size="22" StrokeWidth="2.75" />
+                }
+            </button>
+        }
+        else
+        {
+            <span class="sp-sheet__side"></span>
+        }
+    </Action>
+    <ChildContent>
+        @if (Source is not { } from)
+        {
+            <EmptyState Icon="arrow-right-left" Title="You need two wallets in one currency"
+                        Body="Create another wallet in a currency you already use to move money between them."
+                        ActionText="@(State.AvailableWalletOptions.Count > 0 ? "Create a wallet" : null)" OnAction="CreateWalletInstead" />
+        }
+        else
+        {
+            var to = Target;
+            var over = Amount > from.AvailableBalance;
+            <div class="sp-amount-entry">
+                <p class="sp-amount-big @(over ? "is-over" : null) @(_shake ? "sp-shake" : null)" aria-live="polite">
+                    <span class="sp-amount-big__sym">@SpendingInsights.Symbol(from.Currency)</span><span class="sp-amount-digits" @key="_amount">@AmountInput.Display(_amount)</span>
+                </p>
+                <p class="sp-amount-hint @(over || _amountError is not null ? "is-error" : null)">
+                    @(_amountError ?? (over ? $"Only {SpendingInsights.Money(from.AvailableBalance, from.Currency)} in {from.Name}"
+                        : $"{SpendingInsights.Money(from.AvailableBalance, from.Currency)} available in {from.Name}"))
+                </p>
+            </div>
+
+            @* From and To: native pickers with a swap between them. Only same-currency wallets of another type are offered as To. *@
+            <div class="sp-pickers sp-pickers--transfer">
+                <label class="sp-picker sp-picker--labelled">
+                    <span class="sp-picker__stack" aria-hidden="true">
+                        <span class="sp-picker__label">From</span>
+                        <span class="sp-picker__text">@from.Name</span>
+                    </span>
+                    <LucideIcon Name="chevrons-up-down" Size="16" />
+                    <select aria-label="From wallet" disabled="@_saving" value="@from.Id.ToString()" @onchange="PickSource">
+                        @foreach (var w in Sources)
+                        {
+                            <option value="@w.Id.ToString()">@w.Name (@SpendingInsights.Money(w.AvailableBalance, w.Currency))</option>
+                        }
+                    </select>
+                </label>
+                <button type="button" class="sp-swap-icon" aria-label="Swap wallets" title="Swap wallets" disabled="@(to is null || _saving)" @onclick="Swap">
+                    <LucideIcon Name="arrow-right-left" Size="18" />
+                </button>
+                <label class="sp-picker sp-picker--labelled">
+                    <span class="sp-picker__stack" aria-hidden="true">
+                        <span class="sp-picker__label">To</span>
+                        <span class="sp-picker__text">@(to?.Name ?? "No wallet")</span>
+                    </span>
+                    <LucideIcon Name="chevrons-up-down" Size="16" />
+                    <select aria-label="To wallet" disabled="@(_saving || to is null)" value="@(to?.Id.ToString())" @onchange="PickTarget">
+                        @foreach (var w in Targets)
+                        {
+                            <option value="@w.Id.ToString()">@w.Name (@SpendingInsights.Money(w.Balance, w.Currency))</option>
+                        }
+                    </select>
+                </label>
+            </div>
+            <p class="sp-sheet__fine">
+                @(State.IsDemo ? "Transfers don't count as income or spending."
+                    : "Transfers don't count as income or spending. Wallet fees or policies may change final balances.")
+            </p>
+
+            @if (_error is not null)
+            {
+                <p class="sp-inline-error sp-inline-error--block" role="alert">
+                    <LucideIcon Name="circle-alert" Size="16" />
+                    <span>@_error @if (_canRetry) {<span class="sp-inline-error__more">Tap the arrow to try again; the same details won't move the money twice.</span>}</span>
+                </p>
+            }
+
+            <Keypad AllowDecimal="@(SpendingMoney.Precision(from.Currency) > 0)" Disabled="@_saving" OnKey="Press" />
+        }
+    </ChildContent>
+</BottomSheet>
+
+@code {
+    private readonly IdempotencyKey _key = new();
+    private bool _wasOpen;
+    private Guid _sourceId;
+    private Guid _targetId;
+    private string _amount = string.Empty;
+    private string? _error;
+    private string? _amountError;
+    private bool _saving;
+    private bool _done;
+    private bool _canRetry;
+    private bool _shake;
+
+    private IReadOnlyList<SpendingWallet> Sources => State.VisibleWallets.Where(w => DestinationsFor(w).Any()).ToList();
+    private SpendingWallet? Source => Sources.FirstOrDefault(x => x.Id == _sourceId) ?? Sources.FirstOrDefault();
+    private IReadOnlyList<SpendingWallet> Targets => Source is { } s ? DestinationsFor(s).ToList() : [];
+    private SpendingWallet? Target => Targets.FirstOrDefault(x => x.Id == _targetId) ?? Targets.FirstOrDefault();
+    private decimal Amount => AmountInput.Value(_amount);
+
+    /// <summary>Same currency, a different wallet type, and a known currency id: what the backend accepts.</summary>
+    private IEnumerable<SpendingWallet> DestinationsFor(SpendingWallet source) => State.VisibleWallets.Where(x =>
+        x.Id != source.Id && x.WalletTypeId != source.WalletTypeId && x.Currency == source.Currency &&
+        x.CurrencyId == source.CurrencyId && x.CurrencyId != Guid.Empty);
+
+    protected override void OnParametersSet() => SyncOpenState();
+
+    protected override bool ShouldRender()
+    {
+        SyncOpenState();
+        return true;
+    }
+
+    private void SyncOpenState()
+    {
+        if (State.TransferDialogOpen && !_wasOpen)
+        {
+            var source = Sources.OrderByDescending(x => x.Currency == State.SelectedCurrency).ThenByDescending(x => x.AvailableBalance).FirstOrDefault();
+            _sourceId = source?.Id ?? Guid.Empty;
+            _targetId = source is null ? Guid.Empty : DestinationsFor(source).FirstOrDefault()?.Id ?? Guid.Empty;
+            _amount = string.Empty;
+            _saving = _done = false;
+            Touch();
+            _key.Reset();
+        }
+        _wasOpen = State.TransferDialogOpen;
+    }
+
+    private void Touch()
+    {
+        _error = null;
+        _amountError = null;
+        _canRetry = false;
+        _shake = false;
+    }
+
+    private void PickSource(ChangeEventArgs e)
+    {
+        if (!Guid.TryParse(e.Value?.ToString(), out var id) || Sources.FirstOrDefault(x => x.Id == id) is not { } w) return;
+        _sourceId = w.Id;
+        if (Target is null || Target.Id == w.Id) _targetId = Targets.FirstOrDefault()?.Id ?? Guid.Empty;
+        _amount = AmountInput.Fit(_amount, w.Currency);
+        Touch();
+    }
+
+    private void PickTarget(ChangeEventArgs e)
+    {
+        if (!Guid.TryParse(e.Value?.ToString(), out var id) || Targets.All(x => x.Id != id)) return;
+        _targetId = id;
+        Touch();
+    }
+
+    private void Swap()
+    {
+        if (Source is not { } s || Target is not { } t) return;
+        (_sourceId, _targetId) = (t.Id, s.Id);
+        Touch();
+    }
+
+    private void Press(string key)
+    {
+        if (_saving || Source is not { } s) return;
+        _amount = AmountInput.Press(_amount, key, s.Currency);
+        Touch();
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (_saving) return;
+        if (e.Key.Length == 1 && char.IsAsciiDigit(e.Key[0])) Press(e.Key);
+        else if (e.Key is "." or ",") Press(AmountInput.Point);
+        else if (e.Key == "Backspace") Press(AmountInput.Delete);
+        else if (e.Key == "Enter") await SaveAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || Source is not { } source || Target is not { } target) return;
+        Touch();
+        var amount = Amount;
+        try
+        {
+            SpendingMoney.Validate(amount, source.Currency);
+        }
+        catch (SpendingException ex)
+        {
+            _amountError = ex.Message;
+            _shake = true;
+            return;
+        }
+        if (amount > source.AvailableBalance) { _shake = true; return; }
+
+        var key = _key.For($"{source.Id}|{target.Id}|{amount.ToString(CultureInfo.InvariantCulture)}");
+        var command = new TransferCommand(source.Id, target.Id, amount, key);
+        try
+        {
+            SpendingApiClient.ValidateTransfer(command, source, target);
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            await State.TransferAsync(command);
+        }
+        catch (Exception ex)
+        {
+            _error = SpendingState.Describe(ex);
+            _canRetry = true;
+            _saving = false;
+            return;
+        }
+
+        _key.Reset();
+        _done = true;
+        StateHasChanged();
+        await Task.Delay(450);
+        _saving = false;
+        if (State.TransferDialogOpen) State.CloseTransferDialog();
+        State.ShowToast("Money moved", $"{SpendingInsights.Money(amount, source.Currency)} from {source.Name} to {target.Name}");
+    }
+
+    private void Close()
+    {
+        if (_saving) return;
+        State.CloseTransferDialog();
+    }
+
+    private void CreateWalletInstead()
+    {
+        State.CloseTransferDialog();
+        State.OpenCreateWalletDialog();
+    }
+}

@@ -1,7 +1,7 @@
 // Manual N-cycle tab-switch memory benchmark, run against the local browser fixture only.
 //
 //   YAP_FIXTURE_ENCRYPTION=1 YAP_FIXTURE_PORT=5191 [YAP_FIXTURE_WEBROOT=<published wwwroot>] \
-//     src/Tests/Yap.Tests/bin/Debug/net10.0/Yap.Tests.exe --serve
+//     src/Tests/Yap.Tests/bin/Debug/net11.0/Yap.Tests.exe --serve
 //   npm i playwright-core   (in any scratch folder; not a repository dependency)
 //   node tab-switch-benchmark.mjs [cycles=200] [base=https://127.0.0.1:5191]
 //

@@ -1,0 +1,32 @@
+@inherits SpendingComponentBase
+
+@* Look and motion. Saved on this device only. *@
+<Navbar Title="Appearance" BackTo="@BackTo" />
+<div class="page-content">
+    <div class="block block-strong inset sp-appearance">
+        <p class="sp-appearance__label">Style</p>
+        <Segmented TValue="SpendingTheme" Label="App style" Options="Themes" Value="State.Theme" ValueChanged="State.SetTheme" />
+        <p class="sp-appearance__label">Colours</p>
+        <Segmented TValue="SpendingAppearance" Label="Light or dark" Options="Appearances" Value="State.Appearance" ValueChanged="State.SetAppearance" />
+        <p class="sp-appearance__label">Motion</p>
+        <Segmented TValue="SpendingMotion" Label="Animation" Options="Motions" Value="State.Motion" ValueChanged="State.SetMotion" />
+        @if (State.Motion == SpendingMotion.System && State.SystemPrefersReducedMotion)
+        {
+            <p class="sp-appearance__note" role="status">
+                <LucideIcon Name="info" Size="16" />
+                <span>Your device asks apps to reduce motion, so animations are off. Choose <strong>Full</strong> to turn them on here.</span>
+            </p>
+        }
+    </div>
+    <div class="block-footer">Saved on this device.</div>
+</div>
+
+@code {
+    [Parameter] public string? BackTo { get; set; }
+
+    private static readonly IReadOnlyList<(SpendingTheme Value, string Text)> Themes = [(SpendingTheme.Ios, "iOS"), (SpendingTheme.Material, "Material")];
+    private static readonly IReadOnlyList<(SpendingAppearance Value, string Text)> Appearances =
+        [(SpendingAppearance.System, "System"), (SpendingAppearance.Light, "Light"), (SpendingAppearance.Dark, "Dark")];
+    private static readonly IReadOnlyList<(SpendingMotion Value, string Text)> Motions =
+        [(SpendingMotion.System, "System"), (SpendingMotion.Full, "Full"), (SpendingMotion.Reduced, "Reduced")];
+}

@@ -1,0 +1,18 @@
+@inherits SpendingComponentBase
+
+@* Framework7 toast. Placed above the tab bar; tap to dismiss. *@
+<div class="sp-toast-host" role="status" aria-live="polite">
+    @foreach (var toast in State.Toasts)
+    {
+        <button type="button" @key="toast.Id" class="toast toast-bottom modal-in sp-toast" @onclick="() => State.DismissToast(toast.Id)"
+                aria-label="@($"{toast.Title}. {toast.Body}. Dismiss")">
+            <span class="toast-content">
+                <span class="sp-toast__check" aria-hidden="true"><LucideIcon Name="check" Size="16" StrokeWidth="2.5" /></span>
+                <span class="toast-text sp-toast__text">
+                    <span class="sp-toast__title">@toast.Title</span>
+                    <span class="sp-toast__body">@toast.Body</span>
+                </span>
+            </span>
+        </button>
+    }
+</div>

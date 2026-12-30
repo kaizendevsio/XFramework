@@ -77,10 +77,10 @@ jobs:
         shell: bash
         run: bash src/Tests/Bolt.Rtc.IntegrationTests/bench/prepare-baseline.sh baseline
 
-      - name: Set up .NET 10
+      - name: Set up .NET 11
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 10.x
+          dotnet-version: 11.x
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -118,7 +118,7 @@ jobs:
             dotnet test "$snapshot/src/Tests/Bolt.Rtc.IntegrationTests/Bolt.Rtc.IntegrationTests.csproj" --configuration Release \
               --filter 'FullyQualifiedName~RecoveryBufferBenchmarkTests'
           done
-          pwsh src/Tests/Bolt.Rtc.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+          pwsh src/Tests/Bolt.Rtc.IntegrationTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
           google-chrome --version || true
 
       - name: Benchmark real codecs and native WebRTC
@@ -177,10 +177,10 @@ jobs:
           path: measured
           persist-credentials: false
 
-      - name: Set up .NET 10
+      - name: Set up .NET 11
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 10.x
+          dotnet-version: 11.x
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -197,7 +197,7 @@ jobs:
           dotnet publish measured/src/Tests/Bolt.Rtc.CallClient/Bolt.Rtc.CallClient.csproj --configuration Release \
             -p:CALL_CLIENT_AOT=1 -o "$RUNNER_TEMP/call-client"
           dotnet build measured/src/Tests/Bolt.Rtc.IntegrationTests/Bolt.Rtc.IntegrationTests.csproj --configuration Release
-          pwsh measured/src/Tests/Bolt.Rtc.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+          pwsh measured/src/Tests/Bolt.Rtc.IntegrationTests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
 
       - name: Enable netem and TURN
         shell: bash

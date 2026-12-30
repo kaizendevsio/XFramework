@@ -1,0 +1,141 @@
+@inherits SpendingComponentBase
+
+@{
+    var active = _order ?? State.CategoriesOf(_kind).ToList();
+    var archived = State.CategoriesOf(_kind, archived: true);
+}
+<Navbar Title="Categories" BackTo="@BackTo">
+    <Right>
+        @if (_order is null)
+        {
+            <button type="button" class="link icon-only" aria-label="@($"New {_kind.ToString().ToLowerInvariant()} category")" disabled="@(State.Customization is null)"
+                    @onclick="() => State.OpenCategoryEditAsync(Guid.Empty, _kind)">
+                <i class="icon" aria-hidden="true"><LucideIcon Name="plus" Size="24" /></i>
+            </button>
+        }
+        else
+        {
+            <button type="button" class="link" disabled="@State.IsSaving" @onclick="SaveOrderAsync">@(State.IsSaving ? "Saving…" : "Done")</button>
+        }
+    </Right>
+</Navbar>
+<div class="page-content">
+    <div class="block sp-block-tight">
+        <Segmented TValue="EntryKind" Label="Kind" Options="Kinds" Value="_kind" ValueChanged="SetKind" Disabled="@(_order is not null)" />
+    </div>
+
+    <div class="block-title sp-block-title">
+        <span>@(_kind == EntryKind.Income ? "Income categories" : "Expense categories")</span>
+        @if (active.Count > 1)
+        {
+            <button type="button" class="link" disabled="@State.IsSaving" @onclick="ToggleReorder">@(_order is null ? "Reorder" : "Cancel")</button>
+        }
+    </div>
+    <div class="list list-strong inset list-dividers media-list">
+        <ul>
+            @for (var i = 0; i < active.Count; i++)
+            {
+                var c = active[i];
+                var index = i;
+                <li @key="c.Id">
+                    @if (_order is null)
+                    {
+                        <button type="button" class="item-link item-content" @onclick="() => State.OpenCategoryEditAsync(c.Id, _kind)">
+                            <div class="item-media"><IconBadge Icon="@c.Icon" Color="@c.Color" /></div>
+                            <div class="item-inner"><div class="item-title">@c.Name</div></div>
+                        </button>
+                    }
+                    else
+                    {
+                        <div class="item-content">
+                            <div class="item-media"><IconBadge Icon="@c.Icon" Color="@c.Color" /></div>
+                            <div class="item-inner">
+                                <div class="item-title">@c.Name</div>
+                                <div class="item-after sp-move">
+                                    <button type="button" class="link icon-only" aria-label="@($"Move {c.Name} up")" disabled="@(index == 0)" @onclick="() => Move(index, -1)">
+                                        <LucideIcon Name="chevron-up" Size="22" />
+                                    </button>
+                                    <button type="button" class="link icon-only" aria-label="@($"Move {c.Name} down")" disabled="@(index == active.Count - 1)" @onclick="() => Move(index, 1)">
+                                        <LucideIcon Name="chevron-down" Size="22" />
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+    </div>
+    @if (_error is not null)
+    {
+        <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+    }
+
+    @if (archived.Count > 0 && _order is null)
+    {
+        <div class="block-title">Archived</div>
+        <div class="list list-strong inset list-dividers media-list sp-archived">
+            <ul>
+                @foreach (var c in archived)
+                {
+                    <li @key="c.Id">
+                        <button type="button" class="item-link item-content" @onclick="() => State.OpenCategoryEditAsync(c.Id, _kind)">
+                            <div class="item-media"><IconBadge Icon="@c.Icon" Color="@c.Color" /></div>
+                            <div class="item-inner"><div class="item-title">@c.Name<div class="item-footer">Kept on past entries, not offered for new ones</div></div></div>
+                        </button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+    <div class="block-footer sp-footnote">Renaming keeps every entry. Archived categories stay on past entries.</div>
+</div>
+
+@code {
+    [Parameter] public string? BackTo { get; set; }
+
+    private static readonly IReadOnlyList<(EntryKind Value, string Text)> Kinds = [(EntryKind.Expense, "Expense"), (EntryKind.Income, "Income")];
+    private EntryKind _kind = EntryKind.Expense;
+    private List<SpendingCategory>? _order;
+    private string? _error;
+
+    private void SetKind(EntryKind kind)
+    {
+        _kind = kind;
+        _error = null;
+    }
+
+    private void ToggleReorder()
+    {
+        _error = null;
+        _order = _order is null ? State.CategoriesOf(_kind).ToList() : null;
+    }
+
+    private void Move(int index, int step)
+    {
+        if (_order is null) return;
+        var target = index + step;
+        if (target < 0 || target >= _order.Count) return;
+        (_order[index], _order[target]) = (_order[target], _order[index]);
+    }
+
+    private async Task SaveOrderAsync()
+    {
+        if (_order is not { } order) return;
+        var positions = order.Select((c, i) => (c.Id, i)).ToDictionary(x => x.Id, x => x.i);
+        try
+        {
+            await State.SaveCustomizationAsync(p => p with
+            {
+                Categories = p.Categories.Select(c => positions.TryGetValue(c.Id, out var i) ? c with { Order = i } : c).ToList()
+            });
+            _order = null;
+            State.ShowToast("Order saved", $"{(_kind == EntryKind.Income ? "Income" : "Expense")} categories reordered");
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+            _order = null;
+        }
+    }
+}

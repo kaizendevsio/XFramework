@@ -1,0 +1,35 @@
+@inherits SpendingComponentBase
+
+<Navbar Title="How it works" BackTo="@BackTo" />
+<div class="page-content">
+    <div class="block-title">How your numbers work</div>
+    <div class="list list-strong inset list-dividers media-list">
+        <ul>
+            @Rule("calendar-days", "Months follow UTC", "A month starts at 00:00 UTC on the 1st, wherever you are.")
+            @Rule("coins", "Currencies stay separate", "Totals never mix currencies or convert between them.")
+            @Rule("arrow-right-left", "Transfers aren't spending", "Moving money between your wallets leaves income and spending unchanged.")
+            @Rule("clock", "Recorded when you save", "Entries use the time you save them. Backdating isn't supported yet.")
+            @Rule("shield-check", "No overdrafts", "An expense or transfer can't take more than a wallet has available.")
+            @Rule("check", "Safe retries", "Trying a failed save again won't record it twice.")
+        </ul>
+    </div>
+    @if (State.IsDemo)
+    {
+        <div class="block-footer sp-block-footer">The demo keeps everything in this window's memory. Reloading starts it over.</div>
+    }
+</div>
+
+@code {
+    [Parameter] public string? BackTo { get; set; }
+
+    private static RenderFragment Rule(string icon, string title, string body) => __builder =>
+    {
+        <li class="item-content">
+            <div class="item-media"><span class="sp-rule-icon"><LucideIcon Name="@icon" Size="20" /></span></div>
+            <div class="item-inner">
+                <div class="item-title sp-strong">@title</div>
+                <div class="item-text">@body</div>
+            </div>
+        </li>
+    };
+}

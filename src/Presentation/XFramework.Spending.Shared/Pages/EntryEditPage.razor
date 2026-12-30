@@ -1,0 +1,139 @@
+@inherits SpendingComponentBase
+
+@* Edits an income or expense's category, labels, note and date (UTC). The amount and wallet never change here. *@
+@{
+    var entry = _entry;
+}
+<Navbar Title="Edit entry" BackTo="@BackTo">
+    <Right>
+        <button type="button" class="link" disabled="@(entry is null || State.IsSaving)" @onclick="SaveAsync">@(State.IsSaving ? "Saving…" : "Save")</button>
+    </Right>
+</Navbar>
+<div class="page-content">
+    @if (entry is null)
+    {
+        <EmptyState Icon="receipt" Title="This entry isn't available" Body="Refresh and open it again." />
+    }
+    else
+    {
+        var wallet = State.FindWallet(entry.WalletId);
+        var categories = State.CategoriesOf(entry.Kind).ToList();
+        if (State.FindCategory(_categoryId) is { Archived: true } kept) categories.Add(kept);
+        <div class="block sp-entry-hero sp-entry-hero--compact">
+            <p class="sp-entry-hero__amount sp-amount sp-amount--@entry.Kind.ToString().ToLowerInvariant()">@SpendingInsights.SignedAmount(entry)</p>
+            <p class="sp-entry-hero__title">@(wallet?.Name ?? "Wallet"). The amount and wallet can't change.</p>
+        </div>
+
+        <div class="block-title">Category</div>
+        <div class="block sp-block-tight">
+            <div class="sp-chips sp-chips--wrap" role="radiogroup" aria-label="Category">
+                @foreach (var c in categories)
+                {
+                    var on = c.Id == _categoryId;
+                    var id = c.Id;
+                    <button type="button" role="radio" aria-checked="@(on ? "true" : "false")" class="chip sp-chip--cat @(on ? "sp-chip-on" : null)"
+                            disabled="@State.IsSaving" @onclick="() => { _categoryId = id; _error = null; }">
+                        <IconBadge Icon="@c.Icon" Color="@c.Color" Small="true" />@c.Name
+                        @if (c.Archived) { <span class="sp-chip__dim">archived</span> }
+                    </button>
+                }
+                <NewCategoryInline Kind="@entry.Kind" Disabled="@State.IsSaving" OnCreated="c => { _categoryId = c.Id; _error = null; }" />
+            </div>
+        </div>
+
+        <div class="block-title">Labels</div>
+        <div class="block sp-block-tight">
+            <LabelChips Selected="_labels" SelectedChanged="v => { _labels = v; _error = null; }" Disabled="@State.IsSaving" ShowEmpty="true" />
+        </div>
+
+        <div class="list list-strong inset">
+            <ul>
+                <li class="item-content item-input">
+                    <div class="item-inner">
+                        <label class="item-title item-label" for="sp-edit-note">Note</label>
+                        <div class="item-input-wrap">
+                            <textarea id="sp-edit-note" rows="3" class="sp-autosize sp-note-area" maxlength="200" autocomplete="off" placeholder="Add a note" disabled="@State.IsSaving"
+                                      value="@_note" @oninput="e => { _note = e.Value?.ToString() ?? string.Empty; _error = null; }"></textarea>
+                        </div>
+                    </div>
+                </li>
+                <li class="item-content item-input">
+                    <div class="item-inner">
+                        <label class="item-title item-label" for="sp-edit-date">Date (UTC)</label>
+                        <div class="item-input-wrap">
+                            <input id="sp-edit-date" type="date" min="1900-01-01" max="@Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" required disabled="@State.IsSaving"
+                                   value="@_date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" @onchange="SetDate" />
+                        </div>
+                    </div>
+                </li>
+            </ul>
+        </div>
+        @if (_error is not null)
+        {
+            <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+        }
+        <div class="block-footer sp-block-footer">A new date moves the entry to that day (UTC). The amount and balance don't change.</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingRoute Route { get; set; } = default!;
+    [Parameter] public string? BackTo { get; set; }
+
+    private SpendingEntry? _entry;
+    private Guid _categoryId;
+    private IReadOnlyList<Guid> _labels = [];
+    private string _note = string.Empty;
+    private DateTime _date;
+    private string? _error;
+
+    private DateTime Today => State.Now.UtcDateTime.Date;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _entry = State.FindEntry(Route.Id) ?? Route.Entry;
+        if (_entry is null) return;
+        _categoryId = State.CategoryOf(_entry)?.Id ?? Guid.Empty;
+        _labels = _entry.LabelIds.ToList();
+        _note = _entry.Note;
+        _date = _entry.Date.UtcDateTime.Date;
+    }
+
+    private void SetDate(ChangeEventArgs e)
+    {
+        _error = null;
+        if (DateTime.TryParseExact(e.Value?.ToString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+            _date = date;
+        else
+            _error = "Choose a date.";
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_entry is null || State.IsSaving) return;
+        // After a version conflict the state reloads the entry; saving again applies these edits to that latest version.
+        var entry = State.FindEntry(_entry.Id) ?? _entry;
+        if (_date > Today) { _error = "Choose today or an earlier date."; return; }
+        if (_date.Year < 1900) { _error = "Choose a date from 1900 onward."; return; }
+        if (State.FindCategory(_categoryId) is null) { _error = "Choose a category."; return; }
+        // Date-only editor: an unchanged day keeps the exact original timestamp; a new day is that day at 00:00 UTC.
+        var original = entry.Date.UtcDateTime;
+        var at = _date == original.Date ? original : DateTime.SpecifyKind(_date.Date, DateTimeKind.Utc);
+        try
+        {
+            await State.AnnotateAsync(new SpendingEntryAnnotation
+            {
+                EntryId = entry.Id, Version = entry.AnnotationVersion, CategoryId = _categoryId, LabelIds = _labels.ToList(),
+                Note = _note.Trim(), EffectiveAt = at
+            });
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+        State.ShowToast("Entry updated", $"{SpendingInsights.SignedAmount(entry)} for {State.FindCategory(_categoryId)?.Name}");
+        await State.BackAsync();
+    }
+}

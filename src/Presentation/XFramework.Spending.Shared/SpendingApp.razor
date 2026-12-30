@@ -1,0 +1,135 @@
+@namespace XFramework.Spending.Shared
+@inherits SpendingComponentBase
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@*
+    Root component shared by the Blazor WebAssembly and MAUI Blazor Hybrid hosts.
+    Framework7 (CSS only) provides the iOS and Material look; Blazor drives pages, tabs, sheets and the
+    page transitions by applying Framework7's classes. The theme class (ios / md), dark and the reduced-motion
+    class sit on this root. Hosts render <SpendingApp /> as their only root component and load spending.css
+    (see UI-HANDOFF.md).
+*@
+<div class="sp-root framework7-root @(State.Theme == SpendingTheme.Material ? "md" : "ios") @(State.IsDark ? "dark" : null) @(State.IsReducedMotion ? "sp-motion-reduced" : null) @(State.IsSignedIn ? null : "sp-signed-out") @(State.AmountsHidden ? "sp-hide-amounts" : null)">
+    @if (!State.IsInitialized || !_prefsReady)
+    {
+        <div class="sp-splash" role="status" aria-live="polite">
+            <BrandMark OnDark="true" />
+            <span class="sp-visually-hidden">Loading Spending</span>
+        </div>
+    }
+    else if (!State.IsSignedIn)
+    {
+        <WelcomeScreen />
+    }
+    else
+    {
+        <AppShell />
+        <EntrySheet />
+        <TransferSheet />
+        <CreateWalletSheet />
+    }
+    <PhotoViewerHost />
+    <ConfirmDialog />
+    <ToastHost />
+</div>
+
+@code {
+    private IJSObjectReference? _module;
+    private IJSObjectReference? _systemWatch;
+    private DotNetObjectReference<SpendingApp>? _self;
+    private bool _prefsReady;
+    private SpendingTheme _savedTheme;
+    private SpendingAppearance _savedAppearance;
+    private SpendingMotion _savedMotion;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadPreferencesAsync();
+        await State.InitializeAsync();
+    }
+
+    /// <summary>
+    /// Saved choices first; otherwise the platform's own look (iOS on Apple devices, Material elsewhere) and the
+    /// device's light/dark and reduce-motion settings. Any failure (storage blocked, prerendering) keeps those defaults.
+    /// </summary>
+    private async Task LoadPreferencesAsync()
+    {
+        var theme = OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst() || OperatingSystem.IsMacOS()
+            ? SpendingTheme.Ios : SpendingTheme.Material;
+        var appearance = SpendingAppearance.System;
+        var motion = SpendingMotion.System;
+        try
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/XFramework.Spending.Shared/spending.js");
+            var prefs = await _module.InvokeAsync<Preferences>("readPreferences");
+            if (Enum.TryParse<SpendingTheme>(prefs.Theme, ignoreCase: true, out var savedTheme)) theme = savedTheme;
+            else if (OperatingSystem.IsBrowser()) theme = prefs.Apple ? SpendingTheme.Ios : SpendingTheme.Material;
+            if (Enum.TryParse<SpendingAppearance>(prefs.Appearance, ignoreCase: true, out var savedAppearance)) appearance = savedAppearance;
+            if (Enum.TryParse<SpendingMotion>(prefs.Motion, ignoreCase: true, out var savedMotion)) motion = savedMotion;
+            State.SetSystemPrefersDark(prefs.Dark);
+            State.SetSystemPrefersReducedMotion(prefs.ReducedMotion);
+            _self = DotNetObjectReference.Create(this);
+            _systemWatch = await _module.InvokeAsync<IJSObjectReference?>("watchSystem", _self);
+        }
+        catch (Exception)
+        {
+            // Preferences are a convenience: keep the platform defaults.
+        }
+        _savedTheme = theme;
+        _savedAppearance = appearance;
+        _savedMotion = motion;
+        State.SetTheme(theme);
+        State.SetAppearance(appearance);
+        State.SetMotion(motion);
+        _prefsReady = true;
+    }
+
+    [JSInvokable]
+    public void OnSystemDarkChanged(bool dark) => State.SetSystemPrefersDark(dark);
+
+    [JSInvokable]
+    public void OnSystemReducedMotionChanged(bool reduced) => State.SetSystemPrefersReducedMotion(reduced);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_prefsReady || _module is null) return;
+        try
+        {
+            if (State.Theme != _savedTheme)
+            {
+                _savedTheme = State.Theme;
+                await _module.InvokeVoidAsync("save", "theme", _savedTheme.ToString());
+            }
+            if (State.Appearance != _savedAppearance)
+            {
+                _savedAppearance = State.Appearance;
+                await _module.InvokeVoidAsync("save", "appearance", _savedAppearance.ToString());
+            }
+            if (State.Motion != _savedMotion)
+            {
+                _savedMotion = State.Motion;
+                await _module.InvokeVoidAsync("save", "motion", _savedMotion.ToString());
+            }
+        }
+        catch (Exception) { /* not persisted; the choice still applies for this session */ }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Dispose(); // the renderer calls only DisposeAsync when both are implemented
+        try
+        {
+            if (_systemWatch is not null)
+            {
+                await _systemWatch.InvokeVoidAsync("dispose");
+                await _systemWatch.DisposeAsync();
+            }
+            if (_module is not null) await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+        _self?.Dispose();
+    }
+
+    private sealed record Preferences(string? Theme, string? Appearance, string? Motion, bool Apple, bool Dark, bool ReducedMotion);
+}

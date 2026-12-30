@@ -4,7 +4,7 @@ Use this file to orient quickly, then follow the canonical docs. Do not treat th
 
 ## Current Stack
 
-- .NET 10 and C# 14, with central package versions in `Directory.Packages.props`.
+- .NET 11 and C# 15, with central package versions in `Directory.Packages.props`.
 - Feature-centric Vertical Slice Architecture (VSA) with generated Minimal API registration.
 - Bolt is the active RPC/streaming transport; use `[BoltHandler]` and `IBoltRequest` when a feature needs Bolt handling.
 - Source generators produce endpoint routes, Bolt handlers, service wrappers, entity endpoints/services, and data-context registration.

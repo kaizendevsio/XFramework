@@ -1,0 +1,23 @@
+@* Radio grid of icons. The saved name (PascalCase Lucide) is kept even if it is not in the offered list. *@
+<div class="sp-icon-grid" role="radiogroup" aria-label="@Label">
+    @foreach (var icon in Choices)
+    {
+        var on = icon == Value;
+        <button type="button" role="radio" aria-checked="@(on ? "true" : "false")" aria-label="@Looks.IconLabel(icon)" title="@Looks.IconLabel(icon)"
+                class="sp-icon-choice @(on ? "is-on" : null)" style="--badge-c:@Charts.ColorOf(Color)" disabled="@Disabled"
+                @onclick="() => ValueChanged.InvokeAsync(icon)">
+            <LucideIcon Name="@Looks.Icon(icon)" Size="20" />
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Value { get; set; } = "Circle";
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<string> Icons { get; set; } = [];
+    [Parameter] public string Color { get; set; } = "#898781";
+    [Parameter] public string Label { get; set; } = "Icon";
+    [Parameter] public bool Disabled { get; set; }
+
+    private IEnumerable<string> Choices => Icons.Contains(Value) ? Icons : Icons.Prepend(Value);
+}

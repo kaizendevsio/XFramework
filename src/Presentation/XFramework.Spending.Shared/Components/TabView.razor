@@ -1,0 +1,226 @@
+@inherits SpendingComponentBase
+
+@*
+    One tab's Framework7 view: its stack of pages. Page transitions are pure CSS. While State.Transition is set
+    for this tab, the view carries router-transition-forward/backward and the two pages involved carry
+    page-current / page-next / page-previous, exactly as Framework7's router would set them. Older pages stay
+    in the DOM (keeping their scroll position) but hidden and inert.
+
+    iOS also gets the edge swipe-back gesture: drag from the left edge and the page follows your finger,
+    with the previous page sliding in behind it (Framework7's swipeback geometry). Let go past a third of
+    the way, or with a quick flick, and the page leaves; otherwise it springs back.
+*@
+@{
+    var stack = State.StackOf(View);
+    var transition = State.Transition is { } t && t.View == View ? t : null;
+    var active = State.View == View;
+    var top = stack.Count - 1;
+    var swipe = _swipe != SwipePhase.None && top > 0;
+    var canSwipe = active && top > 0 && transition is null && State.Theme == SpendingTheme.Ios;
+}
+<div class="view tab @(active ? "tab-active" : null) @(transition is null ? null : transition.Direction == RouteDirection.Forward ? "router-transition router-transition-forward" : "router-transition router-transition-backward") @(swipe ? "sp-swiping" : null)"
+     aria-hidden="@(active ? null : "true")"
+     @onpointermove="SwipeMove" @onpointerup="SwipeEnd" @onpointercancel="SwipeCancel">
+    @for (var i = 0; i < stack.Count; i++)
+    {
+        var route = stack[i];
+        var position = swipe ? SwipePosition(i, top) : PositionOf(i, top, transition);
+        var back = i > 0 ? SpendingState.TitleOf(View, stack[i - 1]) : null;
+        <div class="page @position.Css" @key="route.Key" inert="@(!position.Interactive)" aria-hidden="@(position.Interactive ? null : "true")"
+             style="@position.Style">
+            @switch (route.Page)
+            {
+                case SpendingPage.Wallet:
+                    <WalletPage Route="@route" BackTo="@back" />
+                    break;
+                case SpendingPage.Entry:
+                    <EntryPage Route="@route" BackTo="@back" />
+                    break;
+                case SpendingPage.Category:
+                    <CategoryPage Route="@route" BackTo="@back" />
+                    break;
+                case SpendingPage.About:
+                    <AboutPage BackTo="@back" />
+                    break;
+                case SpendingPage.Trends:
+                    <TrendsPage BackTo="@back" />
+                    break;
+                case SpendingPage.EntryEdit:
+                    <EntryEditPage Route="@route" BackTo="@back" />
+                    break;
+                case SpendingPage.Categories:
+                    <CategoriesPage BackTo="@back" />
+                    break;
+                case SpendingPage.CategoryEdit:
+                    <CategoryEditPage Route="@route" BackTo="@back" />
+                    break;
+                case SpendingPage.Labels:
+                    <LabelsPage BackTo="@back" />
+                    break;
+                case SpendingPage.LabelEdit:
+                    <LabelEditPage Route="@route" BackTo="@back" />
+                    break;
+                case SpendingPage.WalletSettings:
+                    <WalletSettingsPage BackTo="@back" />
+                    break;
+                case SpendingPage.WalletEdit:
+                    <WalletEditPage Route="@route" BackTo="@back" />
+                    break;
+                case SpendingPage.Appearance:
+                    <AppearancePage BackTo="@back" />
+                    break;
+                case SpendingPage.Preferences:
+                    <PreferencesPage BackTo="@back" />
+                    break;
+                case SpendingPage.Budgets:
+                    <BudgetsPage BackTo="@back" />
+                    break;
+                case SpendingPage.Budget:
+                    <BudgetPage Route="@route" BackTo="@back" />
+                    break;
+                case SpendingPage.BudgetEdit:
+                    <BudgetEditPage Route="@route" BackTo="@back" />
+                    break;
+                default:
+                    @RootPage
+                    break;
+            }
+        </div>
+    }
+    @if (canSwipe || swipe)
+    {
+        <div class="sp-swipe-edge" aria-hidden="true" @onpointerdown="SwipeStart"></div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingView View { get; set; }
+
+    private enum SwipePhase { None, Dragging, Leaving, Returning }
+
+    private SwipePhase _swipe;
+    private double _startX;
+    private double _dx;
+    private double _lastX;
+    private DateTime _lastAt;
+    private double _velocity; // px per ms, positive = towards the right
+    private int _settleVersion;
+    private bool _skipRender;
+    private bool _disposed;
+
+    private RenderFragment RootPage => View switch
+    {
+        SpendingView.Wallets => __builder => { <WalletsPage /> },
+        SpendingView.Activity => __builder => { <ActivityPage /> },
+        SpendingView.Settings => __builder => { <YouPage /> },
+        _ => __builder => { <HomePage /> }
+    };
+
+    private readonly record struct Position(string Css, bool Interactive, string? Style = null);
+
+    private static Position PositionOf(int index, int top, RouteTransition? transition)
+    {
+        if (transition is null)
+            return index == top ? new("page-current", true) : new("page-previous sp-page-stashed", false);
+        if (transition.Direction == RouteDirection.Forward)
+        {
+            if (index == top) return new("page-next", false);
+            if (index == top - 1) return new("page-current", false);
+        }
+        else
+        {
+            if (index == top) return new("page-current", false);
+            if (index == top - 1) return new("page-previous", false);
+        }
+        return new("page-previous sp-page-stashed", false);
+    }
+
+    private Position SwipePosition(int index, int top)
+    {
+        var settling = _swipe is SwipePhase.Leaving or SwipePhase.Returning ? " page-transitioning-swipeback" : null;
+        var dx = Px(_dx);
+        if (index == top)
+        {
+            var style = _swipe switch
+            {
+                SwipePhase.Leaving => "transform: translate3d(100%, 0, 0)",
+                SwipePhase.Returning => "transform: translate3d(0, 0, 0)",
+                _ => $"transform: translate3d({dx}px, 0, 0)"
+            };
+            return new("page-current sp-swipe-current" + settling, false, style);
+        }
+        if (index == top - 1)
+        {
+            var style = _swipe switch
+            {
+                SwipePhase.Leaving => "transform: translate3d(0, 0, 0)",
+                SwipePhase.Returning => "transform: translate3d(-20%, 0, 0)",
+                _ => $"transform: translate3d(calc(-20% + {Px(_dx * 0.2)}px), 0, 0)"
+            };
+            return new("page-previous sp-swipe-previous" + settling, false, style);
+        }
+        return new("page-previous sp-page-stashed", false);
+    }
+
+    private static string Px(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
+
+    private void SwipeStart(PointerEventArgs e)
+    {
+        if (_swipe != SwipePhase.None || State.Transition is not null || State.StackOf(View).Count < 2) return;
+        _swipe = SwipePhase.Dragging;
+        _startX = _lastX = e.ClientX;
+        _lastAt = DateTime.UtcNow;
+        _dx = 0;
+        _velocity = 0;
+    }
+
+    // Pointer moves over the view fire constantly; re-render only while a swipe is being dragged.
+    protected override bool ShouldRender()
+    {
+        if (!_skipRender) return true;
+        _skipRender = false;
+        return false;
+    }
+
+    private void SwipeMove(PointerEventArgs e)
+    {
+        if (_swipe != SwipePhase.Dragging) { _skipRender = true; return; }
+        var now = DateTime.UtcNow;
+        var ms = (now - _lastAt).TotalMilliseconds;
+        if (ms > 0) _velocity = (e.ClientX - _lastX) / ms;
+        _lastX = e.ClientX;
+        _lastAt = now;
+        _dx = Math.Max(0, e.ClientX - _startX);
+    }
+
+    private Task SwipeEnd(PointerEventArgs e)
+    {
+        if (_swipe != SwipePhase.Dragging) { _skipRender = true; return Task.CompletedTask; }
+        // A third of a phone width, or a quick flick to the right, completes the gesture.
+        var leave = _dx > 120 || (_dx > 24 && _velocity > 0.45);
+        return SettleAsync(leave ? SwipePhase.Leaving : SwipePhase.Returning);
+    }
+
+    private Task SwipeCancel(PointerEventArgs e) =>
+        _swipe == SwipePhase.Dragging ? SettleAsync(SwipePhase.Returning) : Task.CompletedTask;
+
+    /// <summary>Lets the pages glide to their final place (--f7-page-swipeback-transition-duration), then settles the stack.</summary>
+    private async Task SettleAsync(SwipePhase phase)
+    {
+        var version = ++_settleVersion;
+        _swipe = phase;
+        StateHasChanged();
+        await Task.Delay(State.IsReducedMotion ? 30 : 320);
+        if (_disposed || version != _settleVersion) return;
+        _swipe = SwipePhase.None;
+        _dx = 0;
+        if (phase == SwipePhase.Leaving) State.CompleteSwipeBack(View);
+        else StateHasChanged();
+    }
+
+    public override void Dispose()
+    {
+        _disposed = true;
+        base.Dispose();
+    }
+}

@@ -1,0 +1,42 @@
+@inherits SpendingComponentBase
+
+@*
+    Framework7 navbar, rendered inside its page so it slides with the page during transitions.
+    Root pages use the large title, which collapses into the bar as the page scrolls (CSS scroll timeline).
+*@
+<div class="navbar @(Large ? "navbar-large" : null)">
+    <div class="navbar-bg"></div>
+    <div class="navbar-inner">
+        @if (BackTo is not null)
+        {
+            <div class="left">
+                <button type="button" class="link back icon-only" aria-label="@($"Back to {BackTo}")" @onclick="State.BackAsync">
+                    <i class="icon icon-back" aria-hidden="true"></i>
+                </button>
+            </div>
+        }
+        <div class="title">@Title</div>
+        @if (State.IsDemo || Right is not null)
+        {
+            <div class="right">
+                @if (State.IsDemo)
+                {
+                    <span class="sp-demo-pill" title="Sample data on this device. It resets when you reload.">Demo</span>
+                }
+                @Right
+            </div>
+        }
+        @if (Large)
+        {
+            <div class="title-large"><div class="title-large-text">@Title</div></div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public bool Large { get; set; }
+    /// <summary>Title of the previous page; shows a back button when set.</summary>
+    [Parameter] public string? BackTo { get; set; }
+    [Parameter] public RenderFragment? Right { get; set; }
+}

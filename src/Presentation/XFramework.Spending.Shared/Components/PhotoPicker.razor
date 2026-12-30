@@ -1,0 +1,42 @@
+@inject PhotoInterop Photos
+@*
+    "Add photo": a real file input inside its label, so it opens the device's photo library or camera on tap, works
+    with the keyboard (the input itself takes focus; the label shows the focus ring) and needs no scripted click.
+*@
+<label class="sp-photo-add @(IconOnly ? "sp-photo-add--icon" : Tile ? "sp-photo-add--tile" : "chip") @(Disabled ? "is-disabled" : null)" title="Add a receipt photo">
+    <input type="file" class="sp-visually-hidden" accept="image/jpeg,image/png,image/webp,image/*" disabled="@Disabled"
+           @ref="_input" @onchange="OnChangeAsync" aria-label="Add a receipt photo" />
+    <LucideIcon Name="camera" Size="@(Tile ? 22 : IconOnly ? 20 : 16)" />
+    @if (!IconOnly)
+    {
+        <span>@(Busy ? "Adding…" : "Add photo")</span>
+    }
+</label>
+
+@code {
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public bool Tile { get; set; }
+    /// <summary>Just the camera glyph (44px target), for use inside another field such as the note.</summary>
+    [Parameter] public bool IconOnly { get; set; }
+    [Parameter] public EventCallback<PickedPhoto> OnPicked { get; set; }
+    [Parameter] public EventCallback<string> OnError { get; set; }
+
+    private ElementReference _input;
+
+    private async Task OnChangeAsync(ChangeEventArgs _)
+    {
+        try
+        {
+            if (await Photos.ReadAsync(_input) is { } photo) await OnPicked.InvokeAsync(photo);
+        }
+        catch (SpendingException ex)
+        {
+            await OnError.InvokeAsync(ex.Message);
+        }
+        catch (JSException)
+        {
+            await OnError.InvokeAsync("This photo couldn't be read. Try another one.");
+        }
+    }
+}

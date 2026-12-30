@@ -204,6 +204,13 @@ public class WalletsTestFixture
         builder.Services.AddSingleton<IWalletEventPublisher, WalletEventPublisher>();
         builder.Services.AddScoped<Wallets.Api.Services.IWalletFeatureGateService, Wallets.Api.Services.WalletFeatureGateService>();
         builder.Services.AddScoped<Wallets.Api.Services.IWalletRequestContextResolver, Wallets.Api.Services.WalletRequestContextResolver>();
+        builder.Services.AddScoped<Wallets.Api.Features.Wallets.SpendingActivity.SpendingActivityService>();
+        builder.Services.AddScoped<Wallets.Api.Features.Spending.Shared.SpendingCustomizationService>();
+        builder.Services.AddScoped<Wallets.Api.Features.Spending.Shared.SpendingPhotoService>();
+        // Receipt photos: Storage's Wallets-only receipt operations, in memory (see FakeReceiptStorage).
+        builder.Services.AddScoped<Storage.Integration.Drivers.IStorageServiceWrapper>(sp =>
+            new FakeReceiptStorage(sp.GetRequiredService<ITrustedInvocationContextAccessor>(),
+                sp.GetRequiredService<IActorAccessTokenProvider>()));
         builder.Services.AddScoped<Wallets.Api.Services.IWalletFeeCalculator, Wallets.Api.Services.WalletFeeCalculator>();
         builder.Services.AddScoped<Wallets.Api.Services.IWalletPolicyEvaluator, Wallets.Api.Services.WalletPolicyEvaluator>();
         builder.Services.AddScoped<Wallets.Api.Services.IWalletLedgerService, Wallets.Api.Services.WalletLedgerService>();
@@ -240,6 +247,7 @@ public class WalletsTestFixture
         // Map source-generated endpoints
         Wallets.Api.Generated.GeneratedEndpointRoutes.MapGeneratedEndpoints(app);
         XFramework.GeneratedEndpoints.GeneratedEntityEndpointRoutes.MapGeneratedEntityEndpoints(app);
+        Wallets.Api.Features.Spending.Photos.SpendingPhotoUploadEndpoint.MapSpendingPhotoUploadEndpoint(app);
 
         // Manual endpoints
         Wallets.Api.Features.Wallets.Get.GetWalletEndpoint.Map(app);

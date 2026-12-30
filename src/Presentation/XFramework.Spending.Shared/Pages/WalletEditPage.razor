@@ -1,0 +1,124 @@
+@inherits SpendingComponentBase
+
+@* One wallet's name, colour and icon, and where it shows up. Balances are never changed here. *@
+@{
+    var wallet = State.FindWallet(Route.Id);
+}
+<Navbar Title="@(wallet?.Name ?? "Wallet")" BackTo="@BackTo">
+    <Right>
+        <button type="button" class="link" disabled="@(wallet is null || State.IsSaving || State.Customization is null)" @onclick="SaveAsync">@(State.IsSaving ? "Saving…" : "Save")</button>
+    </Right>
+</Navbar>
+<div class="page-content">
+    @if (wallet is null)
+    {
+        <EmptyState Icon="wallet" Title="This wallet isn't available" Body="Refresh and try again." />
+    }
+    else
+    {
+        <div class="block sp-entry-hero sp-entry-hero--compact">
+            <IconBadge Icon="@_icon" Color="@_color" Large="true" />
+            <p class="sp-entry-hero__title">@SpendingInsights.Money(wallet.Balance, wallet.Currency) in @wallet.Currency</p>
+        </div>
+        <div class="list list-strong inset">
+            <ul>
+                <li class="item-content item-input">
+                    <div class="item-inner">
+                        <label class="item-title item-label" for="sp-wallet-name">Name</label>
+                        <div class="item-input-wrap">
+                            <input id="sp-wallet-name" type="text" maxlength="40" autocomplete="off" required disabled="@State.IsSaving"
+                                   value="@_name" @oninput="e => { _name = e.Value?.ToString() ?? string.Empty; _error = null; }" />
+                        </div>
+                    </div>
+                </li>
+            </ul>
+        </div>
+        <div class="block-title">Colour</div>
+        <div class="block sp-block-tight"><ColorPicker Value="@_color" ValueChanged="v => _color = v" Disabled="@State.IsSaving" /></div>
+        <div class="block-title">Icon</div>
+        <div class="block sp-block-tight"><IconPicker Value="@_icon" ValueChanged="v => _icon = v" Icons="Looks.WalletIcons" Color="@_color" Disabled="@State.IsSaving" /></div>
+
+        <div class="block-title">Where it shows</div>
+        <div class="list list-strong inset list-dividers">
+            <ul>
+                @Toggle("Show in wallet list and Activity", "Off hides it everywhere except here", !_hidden, v => _hidden = !v)
+                @Toggle("Count in Home totals and charts", _hidden ? "Hidden wallets are never counted" : "Off keeps it out of Home, Trends and category charts", !_excluded && !_hidden, v => _excluded = !v, _hidden)
+                @Toggle("Default for new entries", "Picked first when you add income or an expense", _default, v => _default = v, _hidden)
+            </ul>
+        </div>
+        @if (_error is not null)
+        {
+            <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingRoute Route { get; set; } = default!;
+    [Parameter] public string? BackTo { get; set; }
+
+    private string _name = string.Empty;
+    private string _color = WalletLooks.DefaultColor;
+    private string _icon = "Wallet";
+    private bool _hidden;
+    private bool _excluded;
+    private bool _default;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (State.FindWallet(Route.Id) is not { } wallet) return;
+        var p = State.PresentationOf(wallet.Id);
+        _name = p?.Name ?? wallet.Name;
+        _color = p?.Color ?? WalletLooks.DefaultColor;
+        _icon = p?.Icon ?? "Wallet";
+        _hidden = p?.Hidden ?? false;
+        _excluded = p?.ExcludeFromOverview ?? false;
+        _default = State.Preferences.DefaultWalletId == wallet.Id;
+    }
+
+    private RenderFragment Toggle(string title, string footer, bool on, Action<bool> set, bool disabled = false) => __builder =>
+    {
+        <li>
+            <label class="item-content">
+                <div class="item-inner">
+                    <div class="item-title">@title<div class="item-footer">@footer</div></div>
+                    <div class="item-after">
+                        <span class="toggle @(disabled ? "disabled" : null)">
+                            <input type="checkbox" checked="@on" disabled="@(disabled || State.IsSaving)" @onchange="e => { set(e.Value is true); _error = null; }" />
+                            <span class="toggle-icon"></span>
+                        </span>
+                    </div>
+                </div>
+            </label>
+        </li>
+    };
+
+    private async Task SaveAsync()
+    {
+        if (State.FindWallet(Route.Id) is not { } wallet || State.IsSaving) return;
+        _error = null;
+        try
+        {
+            var name = CustomizationRules.Name(_name, "wallet");
+            var index = State.OrderedWallets.ToList().FindIndex(w => w.Id == wallet.Id);
+            await State.SaveCustomizationAsync(p =>
+            {
+                var look = WalletLooks.For(p, wallet, index) with
+                {
+                    Name = name, Color = _color, Icon = _icon, Hidden = _hidden, ExcludeFromOverview = _excluded
+                };
+                var defaultId = _default && !_hidden ? wallet.Id
+                    : p.Preferences.DefaultWalletId == wallet.Id ? (Guid?)null : p.Preferences.DefaultWalletId;
+                return p with { Wallets = WalletLooks.Upsert(p, look), Preferences = p.Preferences with { DefaultWalletId = defaultId } };
+            });
+            State.ShowToast("Wallet saved", name);
+            await State.BackAsync();
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

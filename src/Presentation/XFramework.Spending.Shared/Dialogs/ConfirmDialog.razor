@@ -1,0 +1,39 @@
+@inherits SpendingComponentBase
+
+@* Framework7 dialog: an iOS alert or a Material dialog, depending on the theme. *@
+<div class="dialog-backdrop @(State.PendingConfirm is not null ? "backdrop-in" : null)" @onclick="() => State.ResolveConfirm(false)" aria-hidden="true"></div>
+@if (State.PendingConfirm is { } request)
+{
+    var ios = State.Theme == SpendingTheme.Ios;
+    <div class="dialog dialog-buttons-2 modal-in sp-dialog" role="alertdialog" aria-modal="true" aria-labelledby="sp-confirm-title" aria-describedby="sp-confirm-text"
+         @onkeydown="OnKeyDown">
+        <div class="dialog-inner">
+            <div class="dialog-title" id="sp-confirm-title">@request.Title</div>
+            <div class="dialog-text" id="sp-confirm-text">@request.Body</div>
+        </div>
+        <div class="dialog-buttons">
+            @* Same classes Framework7's dialog builds: tonal + strong fill, large on iOS. *@
+            <button type="button" class="button button-round dialog-button @(ios ? "button-large button-tonal" : null)" @ref="_cancel"
+                    @onclick="() => State.ResolveConfirm(false)">@request.CancelText</button>
+            <button type="button" class="button button-round dialog-button button-fill @(ios ? "button-large" : null) @(request.Destructive ? "color-red" : null)"
+                    @onclick="() => State.ResolveConfirm(true)">@request.ConfirmText</button>
+        </div>
+    </div>
+}
+
+@code {
+    private ElementReference _cancel;
+    private ConfirmRequest? _focused;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (State.PendingConfirm is not { } request || ReferenceEquals(request, _focused)) return;
+        _focused = request;
+        try { await _cancel.FocusAsync(); } catch (Exception) { /* focus is best-effort */ }
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") State.ResolveConfirm(false);
+    }
+}

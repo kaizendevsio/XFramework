@@ -323,6 +323,10 @@ public sealed class CommunitySecurityTests
     private sealed class ThrowingStorageServiceWrapper : IStorageServiceWrapper
     {
         public Task<QueryResponse<StorageFileResponse>> UploadOwnAvatarFile(UploadOwnAvatarFileRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<QueryResponse<StorageFileResponse>> UploadSpendingReceiptFile(UploadSpendingReceiptFileRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<QueryResponse<StorageDownloadUrlResponse>> GetSpendingReceiptDownloadUrl(GetSpendingReceiptDownloadUrlRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<CmdResponse> DeleteSpendingReceiptFile(DeleteSpendingReceiptFileRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<QueryResponse<StorageFileResponse>> ClaimSpendingReceiptFile(ClaimSpendingReceiptFileRequest request, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<QueryResponse<StorageUploadSessionResponse>> CreateChatStorageUploadSession(CreateChatStorageUploadSessionRequest request, CancellationToken ct = default) =>
             throw new NotSupportedException("Chat Storage operation is not used by this test fixture.");
 

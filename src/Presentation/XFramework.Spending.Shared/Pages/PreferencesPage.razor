@@ -1,0 +1,146 @@
+@inherits SpendingComponentBase
+
+@* Saved to the Spending profile (so they follow the person to other devices). Only working settings are shown. *@
+@{
+    var currencies = State.Wallets.Select(w => w.Currency).Append(_currency).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToList();
+    var wallets = State.VisibleWallets;
+}
+<Navbar Title="Preferences" BackTo="@BackTo">
+    <Right>
+        <button type="button" class="link" disabled="@(State.IsSaving || State.Customization is null)" @onclick="SaveAsync">@(State.IsSaving ? "Saving…" : "Save")</button>
+    </Right>
+</Navbar>
+<div class="page-content">
+    <div class="block-title">Main currency</div>
+    <div class="list list-strong inset list-dividers sp-radio-list">
+        <ul role="radiogroup" aria-label="Main currency">
+            @foreach (var c in currencies)
+            {
+                var code = c;
+                <li>
+                    <label class="item-radio item-radio-icon-end item-content">
+                        <input type="radio" name="sp-main-currency" checked="@(c == _currency)" disabled="@State.IsSaving" @onchange="() => _currency = code" />
+                        <i class="icon icon-radio"></i>
+                        <div class="item-inner"><div class="item-title">@c<div class="item-footer">@CurrencyNote(c)</div></div></div>
+                    </label>
+                </li>
+            }
+        </ul>
+    </div>
+
+    <div class="block-title">Default wallet</div>
+    <div class="list list-strong inset list-dividers sp-radio-list">
+        <ul role="radiogroup" aria-label="Default wallet">
+            <li>
+                <label class="item-radio item-radio-icon-end item-content">
+                    <input type="radio" name="sp-default-wallet" checked="@(_wallet is null)" disabled="@State.IsSaving" @onchange="() => _wallet = null" />
+                    <i class="icon icon-radio"></i>
+                    <div class="item-inner"><div class="item-title">No default<div class="item-footer">Use the first wallet in the shown currency</div></div></div>
+                </label>
+            </li>
+            @foreach (var w in wallets)
+            {
+                var id = w.Id;
+                <li>
+                    <label class="item-radio item-radio-icon-end item-content">
+                        <input type="radio" name="sp-default-wallet" checked="@(_wallet == w.Id)" disabled="@State.IsSaving" @onchange="() => _wallet = id" />
+                        <i class="icon icon-radio"></i>
+                        <div class="item-inner"><div class="item-title">@w.Name<div class="item-footer">@w.Currency</div></div></div>
+                    </label>
+                </li>
+            }
+        </ul>
+    </div>
+
+    <div class="block-title">Numbers</div>
+    <div class="list list-strong inset list-dividers sp-radio-list">
+        <ul role="radiogroup" aria-label="Number format">
+            @foreach (var (culture, _) in CustomizationRules.NumberFormats)
+            {
+                var value = culture;
+                <li>
+                    <label class="item-radio item-radio-icon-end item-content">
+                        <input type="radio" name="sp-number-format" checked="@(culture == _format)" disabled="@State.IsSaving" @onchange="() => _format = value" />
+                        <i class="icon icon-radio"></i>
+                        <div class="item-inner"><div class="item-title sp-amount">@Sample(culture)<div class="item-footer">@culture</div></div></div>
+                    </label>
+                </li>
+            }
+        </ul>
+    </div>
+    <div class="list list-strong inset list-dividers">
+        <ul>
+            <li>
+                <label class="item-content">
+                    <div class="item-inner">
+                        <div class="item-title">Hide amounts<div class="item-footer">Blurs money on screen. Tap the eye on Home to peek.</div></div>
+                        <div class="item-after">
+                            <span class="toggle">
+                                <input type="checkbox" checked="@_hide" disabled="@State.IsSaving" @onchange="e => _hide = e.Value is true" />
+                                <span class="toggle-icon"></span>
+                            </span>
+                        </div>
+                    </div>
+                </label>
+            </li>
+        </ul>
+    </div>
+    @if (_error is not null)
+    {
+        <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+    }
+    @if (State.IsDemo) { <div class="block-footer sp-footnote">Demo settings reset when you reload.</div> }
+</div>
+
+@code {
+    [Parameter] public string? BackTo { get; set; }
+
+    private string _currency = "USD";
+    private Guid? _wallet;
+    private string _format = "en-US";
+    private bool _hide;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        var p = State.Preferences;
+        _currency = p.MainCurrency;
+        _wallet = p.DefaultWalletId;
+        _format = p.NumberFormat;
+        _hide = p.HideAmounts;
+    }
+
+    private string CurrencyNote(string currency)
+    {
+        var count = State.Wallets.Count(w => w.Currency == currency);
+        return count == 0 ? "No wallets in this currency" : $"{count} {(count == 1 ? "wallet" : "wallets")}";
+    }
+
+    private static string Sample(string culture) => culture switch
+    {
+        "de-DE" => "1.234,56",
+        "fr-FR" => "1 234,56",
+        _ => "1,234.56"
+    } + culture switch { "en-GB" => " (UK)", "ja-JP" => " (Japan)", "en-US" => " (US)", "de-DE" => " (Germany)", "fr-FR" => " (France)", _ => "" };
+
+    private async Task SaveAsync()
+    {
+        if (State.IsSaving) return;
+        _error = null;
+        try
+        {
+            await State.SaveCustomizationAsync(p => p with
+            {
+                Preferences = p.Preferences with { MainCurrency = _currency, DefaultWalletId = _wallet, NumberFormat = _format, HideAmounts = _hide }
+            });
+            if (State.Currencies.Contains(_currency)) State.SelectCurrency(_currency);
+            State.ShowToast("Preferences saved", State.IsDemo ? "Kept until the demo reloads" : "Saved to your Spending profile");
+            await State.BackAsync();
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

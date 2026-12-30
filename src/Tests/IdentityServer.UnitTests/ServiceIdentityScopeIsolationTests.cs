@@ -44,7 +44,13 @@ public sealed class ServiceIdentityScopeIsolationTests
             [XFrameworkServiceNames.Storage] = [XFrameworkServiceScopes.BoltService],
             [XFrameworkServiceNames.Attendance] = [XFrameworkServiceScopes.BoltService],
             [XFrameworkServiceNames.SmsGateway] = [XFrameworkServiceScopes.BoltService],
-            [XFrameworkServiceNames.Wallets] = [XFrameworkServiceScopes.BoltService],
+            [XFrameworkServiceNames.Wallets] =
+            [
+                XFrameworkServiceScopes.BoltService,
+                // Receipt photos: Wallets-only Storage receipt handlers.
+                XFrameworkServiceScopes.StorageRead,
+                XFrameworkServiceScopes.StorageWrite
+            ],
             [XFrameworkServiceNames.Inventario] = [XFrameworkServiceScopes.BoltService],
             [XFrameworkServiceNames.Pos] = [XFrameworkServiceScopes.BoltService],
             [XFrameworkServiceNames.OperationsDashboard] = [XFrameworkServiceScopes.BoltService]

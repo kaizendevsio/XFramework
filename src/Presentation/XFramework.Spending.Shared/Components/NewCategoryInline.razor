@@ -1,0 +1,119 @@
+@inject SpendingState State
+@*
+    "New category" right where a category is chosen (add and edit entry). Name only; it gets the next unused palette
+    colour and a sensible icon, both changeable later in You → Categories. Saved through the profile's version check.
+*@
+@if (!_open && !HideButton)
+{
+    <button type="button" class="chip sp-chip--new" disabled="@(Disabled || State.Customization is null)" @onclick="Open" title="Create a category">
+        <LucideIcon Name="plus" Size="16" />New category
+    </button>
+}
+else if (_open)
+{
+    <div class="sp-new-category" role="group" aria-label="@($"New {Kind.ToString().ToLowerInvariant()} category")">
+        <input type="text" maxlength="40" autocomplete="off" placeholder="Category name" aria-label="Category name" @ref="_input"
+               value="@_name" disabled="@State.IsSaving"
+               @oninput="e => { _name = e.Value?.ToString() ?? string.Empty; _error = null; }" @onkeydown="OnKeyAsync" @onkeydown:stopPropagation="true"
+               @onfocus="() => OnFocusChanged.InvokeAsync(true)" @onblur="() => OnFocusChanged.InvokeAsync(false)" />
+        <button type="button" class="button button-small button-fill button-round" disabled="@State.IsSaving" @onclick="CreateAsync">
+            @(State.IsSaving ? "Adding…" : "Add")
+        </button>
+        <button type="button" class="link icon-only" aria-label="Cancel new category" title="Cancel" disabled="@State.IsSaving" @onclick="Close">
+            <LucideIcon Name="x" Size="20" />
+        </button>
+    </div>
+    @if (_error is not null)
+    {
+        <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public EntryKind Kind { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<SpendingCategory> OnCreated { get; set; }
+    /// <summary>Lets a sheet with keyboard shortcuts ignore keys while the name is being typed.</summary>
+    [Parameter] public EventCallback<bool> OnFocusChanged { get; set; }
+    /// <summary>Hide the "New category" chip; the owner opens the name field with <see cref="OpenField"/> (e.g. from a picker).</summary>
+    [Parameter] public bool HideButton { get; set; }
+
+    private bool _open;
+    private bool _focusPending;
+    private string _name = string.Empty;
+    private string? _error;
+    private ElementReference _input;
+
+    public bool IsOpen => _open;
+
+    private void Open()
+    {
+        if (Disabled || State.Customization is null) return;
+        _open = true;
+        _focusPending = true;
+        _name = string.Empty;
+        _error = null;
+    }
+
+    /// <summary>Opens the name field from the owner (through a component reference), e.g. a picker's "New category…".</summary>
+    public void OpenField()
+    {
+        Open();
+        StateHasChanged();
+    }
+
+    private async Task Close()
+    {
+        _open = false;
+        await OnFocusChanged.InvokeAsync(false);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusPending) return;
+        _focusPending = false;
+        try { await _input.FocusAsync(); } catch (InvalidOperationException) { }
+    }
+
+    private async Task OnKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await CreateAsync();
+        else if (e.Key == "Escape") await Close();
+    }
+
+    private async Task CreateAsync()
+    {
+        if (State.IsSaving) return;
+        _error = null;
+        try
+        {
+            var name = CustomizationRules.Name(_name, "category");
+            var kind = Kind.ToString();
+            var id = Guid.NewGuid();
+            await State.SaveCustomizationAsync(p =>
+            {
+                var used = p.Categories.Where(c => c.Kind == kind && !c.Archived).Select(c => c.Color).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var color = Charts.Palette.Select(x => x.Hex).FirstOrDefault(hex => hex != "#898781" && !used.Contains(hex))
+                    ?? Charts.Palette[p.Categories.Count % 8].Hex;
+                return p with
+                {
+                    Categories = p.Categories.Append(new SpendingCategory
+                    {
+                        Id = id, Name = name, Kind = kind, Color = color, Icon = Kind == EntryKind.Income ? "Coins" : "Receipt",
+                        Order = p.Categories.Where(c => c.Kind == kind).Select(c => c.Order + 1).DefaultIfEmpty(0).Max()
+                    }).ToList()
+                };
+            });
+            if (State.FindCategory(id) is { } created)
+            {
+                _open = false;
+                await OnFocusChanged.InvokeAsync(false);
+                await OnCreated.InvokeAsync(created);
+            }
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

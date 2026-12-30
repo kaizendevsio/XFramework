@@ -1,0 +1,66 @@
+@inherits SpendingComponentBase
+
+@{
+    var wallet = State.FindWallet(Route.Id);
+    var visible = State.VisibleWallets;
+    var tone = 1;
+    for (var i = 0; i < visible.Count; i++) if (visible[i].Id == Route.Id) tone = SpendingInsights.WalletTone(i);
+    var look = State.PresentationOf(Route.Id);
+}
+<Navbar Title="@(wallet?.Name ?? Route.Name ?? "Wallet")" BackTo="@BackTo" />
+<div class="page-content">
+    @if (wallet is null)
+    {
+        <EmptyState Icon="wallet" Title="This wallet isn't available" Body="It may have been removed, or your data is still loading." />
+    }
+    else
+    {
+        var (whole, fraction) = SpendingInsights.SplitAmount(wallet.Balance, wallet.Currency);
+        var month = SpendingInsights.ForWallet(State.Activity, wallet.Id);
+        var short3 = State.Month.ToString("MMM", CultureInfo.InvariantCulture);
+        var canTransfer = State.Wallets.Any(x => x.Id != wallet.Id && x.WalletTypeId != wallet.WalletTypeId &&
+            x.Currency == wallet.Currency && x.CurrencyId == wallet.CurrencyId && x.CurrencyId != Guid.Empty);
+
+        <div class="block sp-block-tight">
+            <div class="sp-wallet-card sp-wallet-card--hero @(look is null ? $"sp-card--{tone}" : "sp-card--custom")" style="@(look is null ? null : $"--card-c:{Charts.ColorOf(look.Color)}")">
+                <span class="sp-wallet-card__top">
+                    <span class="sp-wallet-card__name"><LucideIcon Name="@(look is null ? SpendingInsights.WalletIcon(wallet.Name) : Looks.Icon(look.Icon, "wallet"))" Size="18" />@wallet.Name</span>
+                    <span class="sp-wallet-card__code">@wallet.Currency</span>
+                </span>
+                <span class="sp-wallet-card__label">@(wallet.AvailableBalance != wallet.Balance ? $"{SpendingInsights.Money(wallet.AvailableBalance, wallet.Currency)} available" : "Balance")</span>
+                <span class="sp-wallet-card__balance sp-amount">@whole<span>@fraction</span></span>
+            </div>
+        </div>
+
+        <div class="block sp-block-tight">
+            <div class="grid grid-cols-2 grid-gap">
+                <div class="sp-tile"><p class="sp-tile__label">In, @short3</p><p class="sp-tile__value sp-amount sp-text-income">@SpendingInsights.Money(month.In, wallet.Currency)</p></div>
+                <div class="sp-tile"><p class="sp-tile__label">Out, @short3</p><p class="sp-tile__value sp-amount">@SpendingInsights.Money(month.Out, wallet.Currency)</p></div>
+            </div>
+        </div>
+
+        <div class="block sp-block-tight">
+            <div class="grid grid-cols-3 grid-gap">
+                <button type="button" class="button button-fill button-large button-round" @onclick="() => State.OpenEntryDialog(EntryKind.Expense, wallet.Id)">Expense</button>
+                <button type="button" class="button button-tonal button-large button-round" @onclick="() => State.OpenEntryDialog(EntryKind.Income, wallet.Id)">Income</button>
+                <button type="button" class="button button-tonal button-large button-round" disabled="@(!canTransfer)" @onclick="State.OpenTransferDialog">Move</button>
+            </div>
+        </div>
+
+        <div class="block-title block-title-medium sp-block-title">
+            <span>Activity</span>
+            <span class="sp-block-title__aside">@SpendingInsights.MonthLabel(State.Month)</span>
+        </div>
+        <EntryList Entries="@State.Activity.Where(x => x.WalletId == wallet.Id).ToList()" Wallets="@State.Wallets" Now="@State.Now">
+            <EmptyContent>
+                <EmptyState Title="No entries in this wallet" Body="Record an expense or income and it shows up here."
+                            ActionText="Add an entry" OnAction="() => State.OpenEntryDialog(EntryKind.Expense, wallet.Id)" />
+            </EmptyContent>
+        </EntryList>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingRoute Route { get; set; } = default!;
+    [Parameter] public string? BackTo { get; set; }
+}

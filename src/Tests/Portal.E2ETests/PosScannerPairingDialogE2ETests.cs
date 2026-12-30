@@ -165,8 +165,8 @@ public sealed partial class PosScannerPairingDialogE2ETests : PageTest
         app.UseStaticFiles();
         Static(root + "/src/Presentation/XFramework.Portal.Features.POS/wwwroot", "/_content/XFramework.Portal.Features.POS");
         var configuration = new DirectoryInfo(TestContext.CurrentContext.TestDirectory).Parent!.Name;
-        Static(root + $"/src/Presentation/XFramework.Portal.Features.POS/obj/{configuration}/net10.0/scopedcss/projectbundle", "/_content/XFramework.Portal.Features.POS");
-        Static(root + $"/src/Presentation/XFramework.Portal.Shared/obj/{configuration}/net10.0/scopedcss/projectbundle", "/_content/XFramework.Portal.Shared");
+        Static(root + $"/src/Presentation/XFramework.Portal.Features.POS/obj/{configuration}/net11.0/scopedcss/projectbundle", "/_content/XFramework.Portal.Features.POS");
+        Static(root + $"/src/Presentation/XFramework.Portal.Shared/obj/{configuration}/net11.0/scopedcss/projectbundle", "/_content/XFramework.Portal.Shared");
         Static(root + "/src/Presentation/XFramework.Portal/wwwroot/css", "/cashier-css");
         app.UseAntiforgery();
         app.MapRazorComponents<PosPairingFixtureRoot>().AddInteractiveServerRenderMode();

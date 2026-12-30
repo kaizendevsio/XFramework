@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using System.Globalization;
 using XFramework.Domain.Shared.Enums;
 
 namespace XFramework.Domain.Shared.BusinessObjects;
@@ -28,7 +29,10 @@ public partial class QueryFilter
                 "System.Int64" => BitConverter.ToInt64(InternalValue, 0),
                 "System.Double" => BitConverter.ToDouble(InternalValue, 0),
                 "System.Single" => BitConverter.ToSingle(InternalValue, 0),
-                "System.Decimal" => (decimal) BitConverter.ToDouble(InternalValue, 0),
+                // The legacy wire format stores decimals as doubles. Preserve its 15-digit
+                // conversion semantics; .NET 11 casts now retain binary floating-point noise.
+                "System.Decimal" => decimal.Parse(BitConverter.ToDouble(InternalValue, 0)
+                    .ToString("G15", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture),
                 "System.Boolean" => BitConverter.ToBoolean(InternalValue, 0),
                 "System.DateTime" => InternalValue.Length switch
                 {

@@ -1,6 +1,6 @@
 # XFramework
 
-A modular .NET 10 enterprise framework with **Bolt**, a custom binary RPC and streaming protocol.
+A modular .NET 11 enterprise framework with **Bolt**, a custom binary RPC and streaming protocol.
 
 ## Bolt Protocol
 
@@ -80,7 +80,7 @@ src/Modules/XFramework.{Module}/
 
 ### Key Technologies
 
-- **.NET 10 / C# 14** with Vertical Slice Architecture (VSA)
+- **.NET 11 / C# 15** with Vertical Slice Architecture (VSA)
 - **Bolt Protocol** — custom binary RPC + streaming over WebSocket
 - **MemoryPack** — compact binary serialization for payloads
 - **Source Generators** - compile-time code generation for endpoints, Bolt handlers, and service wrappers

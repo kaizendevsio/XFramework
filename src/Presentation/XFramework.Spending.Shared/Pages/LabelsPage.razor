@@ -1,0 +1,62 @@
+@inherits SpendingComponentBase
+
+@{
+    var active = State.LabelsList();
+    var archived = State.LabelsList(archived: true);
+}
+<Navbar Title="Labels" BackTo="@BackTo">
+    <Right>
+        <button type="button" class="link icon-only" aria-label="New label" disabled="@(State.Customization is null)" @onclick="() => State.OpenLabelEditAsync(Guid.Empty)">
+            <i class="icon" aria-hidden="true"><LucideIcon Name="plus" Size="24" /></i>
+        </button>
+    </Right>
+</Navbar>
+<div class="page-content">
+    <p class="sp-greeting">Labels cut across categories: tag a trip, a project or anything recurring, then budget or filter by it.</p>
+    @if (active.Count == 0)
+    {
+        <EmptyState Icon="tag" Title="No labels yet" Body="Create a label, then add it to entries when you record or edit them."
+                    ActionText="New label" OnAction="() => State.OpenLabelEditAsync(Guid.Empty)" />
+    }
+    else
+    {
+        <div class="list list-strong inset list-dividers">
+            <ul>
+                @foreach (var l in active)
+                {
+                    var count = State.Activity.Count(e => e.LabelIds.Contains(l.Id));
+                    <li @key="l.Id">
+                        <button type="button" class="item-link item-content" @onclick="() => State.OpenLabelEditAsync(l.Id)">
+                            <div class="item-media"><i class="sp-key sp-key--lg" style="background:@Charts.ColorOf(l.Color)" aria-hidden="true"></i></div>
+                            <div class="item-inner">
+                                <div class="item-title">@l.Name</div>
+                                <div class="item-after">@(count == 0 ? null : $"{count} in {SpendingInsights.MonthLabel(State.Month)}")</div>
+                            </div>
+                        </button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+    @if (archived.Count > 0)
+    {
+        <div class="block-title">Archived</div>
+        <div class="list list-strong inset list-dividers sp-archived">
+            <ul>
+                @foreach (var l in archived)
+                {
+                    <li @key="l.Id">
+                        <button type="button" class="item-link item-content" @onclick="() => State.OpenLabelEditAsync(l.Id)">
+                            <div class="item-media"><i class="sp-key sp-key--lg" style="background:@Charts.ColorOf(l.Color)" aria-hidden="true"></i></div>
+                            <div class="item-inner"><div class="item-title">@l.Name<div class="item-footer">Kept on past entries</div></div></div>
+                        </button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string? BackTo { get; set; }
+}
