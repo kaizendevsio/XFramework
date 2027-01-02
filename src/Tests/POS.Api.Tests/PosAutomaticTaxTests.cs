@@ -12,9 +12,9 @@ namespace POS.Api.Tests;
 [TestFixture]
 public sealed class PosAutomaticTaxTests
 {
-    [TestCase(true, 9, 80, 7.2)]
+    [TestCase(true, 9, 80, "7.2")]
     [TestCase(false, 9, 80, 0)]
-    [TestCase(true, 5, 0.1, 0.01)]
+    [TestCase(true, 5, "0.1", "0.01")]
     [TestCase(true, 9, 0, 0)]
     public void CalculateTax_DiscountedBase_RoundsOnceAwayFromZero(bool enabled, decimal rate, decimal taxableBase, decimal expected) =>
         new TenantFinanceSettings { TaxEnabled = enabled, TaxRatePercent = rate }.CalculateTax(taxableBase).Should().Be(expected);

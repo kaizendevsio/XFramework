@@ -143,7 +143,7 @@ public sealed partial class InventarioSetupWizardE2ETests : PageTest
         _app.UseStaticFiles();
         _app.UseAntiforgery();
         _app.MapGet("/inventory-polish.css", () => Results.File(Path.Combine(root.FullName,
-            "src/Presentation/XFramework.Portal.Features.Inventario/obj/Debug/net10.0/scopedcss/projectbundle/XFramework.Portal.Features.Inventario.bundle.scp.css"), "text/css"));
+            "src/Presentation/XFramework.Portal.Features.Inventario/obj/Debug/net11.0/scopedcss/projectbundle/XFramework.Portal.Features.Inventario.bundle.scp.css"), "text/css"));
         _app.MapRazorComponents<SetupBrowserRoot>().AddInteractiveServerRenderMode();
         await _app.StartAsync();
     }

@@ -52,7 +52,7 @@ public sealed class InventarioFilterLayoutTests : PageTest
             + File.ReadAllText(Path.Combine(styles, "blazorblueprint.css"))
             + File.ReadAllText(Path.Combine(root, "src/Presentation/XFramework.Portal/wwwroot/css/app.css"))
             + File.ReadAllText(Path.Combine(root, "src/Presentation/XFramework.Portal/wwwroot/css/utilities.css"))
-            + File.ReadAllText(Path.Combine(root, "src/Presentation/XFramework.Portal.Features.Inventario/obj/Debug/net10.0/scopedcss/projectbundle/XFramework.Portal.Features.Inventario.bundle.scp.css"));
+            + File.ReadAllText(Path.Combine(root, "src/Presentation/XFramework.Portal.Features.Inventario/obj/Debug/net11.0/scopedcss/projectbundle/XFramework.Portal.Features.Inventario.bundle.scp.css"));
         await Page.SetViewportSizeAsync(width, height);
         var appSource = File.ReadAllText(Path.Combine(root, "src/Presentation/XFramework.Portal/Components/App.razor"));
         var themeScript = Regex.Match(appSource, "<script>.*?</script>", RegexOptions.Singleline).Value;

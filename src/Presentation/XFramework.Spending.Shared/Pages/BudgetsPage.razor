@@ -1,0 +1,67 @@
+@inherits SpendingComponentBase
+
+@{
+    var all = (State.Customization?.Budgets ?? []).Select(b => Budgets.Progress(State, b)).ToList();
+    var groups = new[]
+    {
+        ("Now", all.Where(p => !p.Budget.Archived && p.Phase == BudgetPhase.Active).ToList()),
+        ("Coming up", all.Where(p => !p.Budget.Archived && p.Phase == BudgetPhase.Upcoming).ToList()),
+        ("Ended", all.Where(p => !p.Budget.Archived && p.Phase == BudgetPhase.Ended).ToList()),
+        ("Archived", all.Where(p => p.Budget.Archived).ToList())
+    };
+}
+<Navbar Title="Budgets" BackTo="@BackTo">
+    <Right>
+        <button type="button" class="link icon-only" aria-label="New budget" disabled="@(State.Customization is null)" @onclick="() => State.OpenBudgetEditAsync(Guid.Empty)">
+            <i class="icon" aria-hidden="true"><LucideIcon Name="plus" Size="24" /></i>
+        </button>
+    </Right>
+</Navbar>
+<div class="page-content">
+    @if (all.Count == 0)
+    {
+        <EmptyState Icon="target" Title="No budgets yet" Body="Set an amount for a period, for some categories, wallets or labels, and see what's left as you spend."
+                    ActionText="New budget" OnAction="() => State.OpenBudgetEditAsync(Guid.Empty)" />
+    }
+    @foreach (var (title, list) in groups)
+    {
+        if (list.Count == 0) continue;
+        <div class="block-title">@title</div>
+        <div class="list list-strong inset list-dividers media-list @(title == "Archived" ? "sp-archived" : null)">
+            <ul>
+                @foreach (var p in list.OrderBy(p => p.Budget.From).ThenBy(p => p.Budget.Name))
+                {
+                    var budget = p.Budget;
+                    <li @key="budget.Id">
+                        <button type="button" class="item-link item-content" @onclick="() => State.OpenBudgetAsync(budget)">
+                            <div class="item-inner">
+                                <div class="item-title-row">
+                                    <div class="item-title">@budget.Name</div>
+                                    <div class="item-after sp-amount">@SpendingInsights.Money(p.Spent, budget.Currency)</div>
+                                </div>
+                                <div class="item-subtitle">@Budgets.Period(budget), in @budget.Currency</div>
+                                <div class="sp-budget-row"><BudgetMeter Progress="p" /></div>
+                            </div>
+                        </button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+    @if (State.HistoryError is { } error)
+    {
+        <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@error</span></p>
+    }
+    <div class="block-footer sp-footnote">Expenses only, in each budget's currency, by UTC date.</div>
+</div>
+
+@code {
+    [Parameter] public string? BackTo { get; set; }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        var months = (State.Customization?.Budgets ?? []).Where(b => !b.Archived).SelectMany(b => Budgets.Months(b, State.CurrentMonth)).Distinct().ToList();
+        if (State.HasLoaded && !State.IsHistoryLoading && State.HistoryError is null && !State.HasMonths(months))
+            _ = State.EnsureMonthsAsync(months);
+    }
+}

@@ -1,0 +1,122 @@
+@inherits SpendingComponentBase
+
+@* Actionable settings first; appearance on its own page; no session or service internals in the product UI. *@
+<Navbar Title="You" Large="true" />
+<div class="page-content">
+    <div class="list list-strong inset media-list">
+        <ul>
+            <li class="item-content">
+                <div class="item-media"><span class="sp-avatar sp-avatar--lg" aria-hidden="true">@Initials</span></div>
+                <div class="item-inner">
+                    <div class="item-title sp-strong">@State.DisplayName</div>
+                    <div class="item-subtitle">@(State.IsDemo ? "Sample data on this device; resets when you reload" : "Signed in")</div>
+                </div>
+            </li>
+        </ul>
+    </div>
+
+    <div class="list list-strong inset list-dividers">
+        <ul>
+            @Link("layers", "Categories", State.OpenCategoriesAsync)
+            @Link("tag", "Labels", State.OpenLabelsAsync)
+            @Link("target", "Budgets", State.OpenBudgetsAsync)
+            @Link("wallet", "Wallet settings", State.OpenWalletSettingsAsync)
+            @Link("sliders-horizontal", "Preferences", State.OpenPreferencesAsync)
+            <li>
+                <button type="button" class="item-link item-content" @onclick="State.OpenAppearanceAsync">
+                    <div class="item-media"><LucideIcon Name="palette" Size="22" /></div>
+                    <div class="item-inner"><div class="item-title">Appearance</div><div class="item-after">@ThemeText</div></div>
+                </button>
+            </li>
+        </ul>
+    </div>
+
+    <div class="list list-strong inset list-dividers">
+        <ul>
+            <li>
+                <button type="button" class="item-link item-content" @onclick="State.OpenAboutAsync">
+                    <div class="item-media"><LucideIcon Name="info" Size="22" /></div>
+                    <div class="item-inner"><div class="item-title">How your numbers work</div></div>
+                </button>
+            </li>
+        </ul>
+    </div>
+
+    <div class="list list-strong inset list-dividers">
+        <ul>
+            @if (State.IsDemo)
+            {
+                <li>
+                    <button type="button" class="item-link item-content" disabled="@State.IsLoading" @onclick="ResetDemoAsync">
+                        <div class="item-media"><LucideIcon Name="rotate-ccw" Size="22" /></div>
+                        <div class="item-inner"><div class="item-title">Reset demo data</div></div>
+                    </button>
+                </li>
+                <li>
+                    <button type="button" class="item-link item-content sp-danger" @onclick="State.SignOutAsync">
+                        <div class="item-media"><LucideIcon Name="log-out" Size="22" /></div>
+                        <div class="item-inner"><div class="item-title">Exit demo</div></div>
+                    </button>
+                </li>
+            }
+            else
+            {
+                <li>
+                    <button type="button" class="item-link item-content" disabled="@State.IsLoading" @onclick="State.RefreshAllAsync">
+                        <div class="item-media"><LucideIcon Name="refresh-cw" Size="22" /></div>
+                        <div class="item-inner"><div class="item-title">Refresh data</div></div>
+                    </button>
+                </li>
+                <li>
+                    <button type="button" class="item-link item-content sp-danger" @onclick="SignOutAsync">
+                        <div class="item-media"><LucideIcon Name="log-out" Size="22" /></div>
+                        <div class="item-inner"><div class="item-title">Sign out</div></div>
+                    </button>
+                </li>
+            }
+        </ul>
+    </div>
+</div>
+
+@code {
+    private string ThemeText => (State.Theme == SpendingTheme.Ios ? "iOS" : "Material") + ", " + State.Appearance switch
+    {
+        SpendingAppearance.Light => "Light",
+        SpendingAppearance.Dark => "Dark",
+        _ => "System"
+    };
+
+    private string Initials
+    {
+        get
+        {
+            var parts = State.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length switch { 0 => "?", 1 => parts[0][..1].ToUpperInvariant(), _ => (parts[0][..1] + parts[^1][..1]).ToUpperInvariant() };
+        }
+    }
+
+    private RenderFragment Link(string icon, string title, Func<Task> open) => __builder =>
+    {
+        <li>
+            <button type="button" class="item-link item-content" disabled="@(State.Customization is null)" @onclick="open">
+                <div class="item-media"><LucideIcon Name="@icon" Size="22" /></div>
+                <div class="item-inner"><div class="item-title">@title</div></div>
+            </button>
+        </li>
+    };
+
+    private async Task ResetDemoAsync()
+    {
+        if (await State.ConfirmAsync(new ConfirmRequest("Reset the demo?", "All changes in this window are replaced with the original sample data.", "Reset", "Keep changes")))
+        {
+            await State.ResetDemoAsync();
+            State.ShowToast("Demo reset", "Back to the original sample data");
+        }
+    }
+
+    private async Task SignOutAsync()
+    {
+        if (await State.ConfirmAsync(new ConfirmRequest("Sign out of Spending?", "You'll need your username and password to sign in again on this device.", "Sign out", "Cancel", Destructive: true)))
+            await State.SignOutAsync();
+    }
+}

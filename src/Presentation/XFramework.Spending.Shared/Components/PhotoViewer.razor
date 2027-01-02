@@ -1,0 +1,73 @@
+@*
+    Full-screen view of one receipt photo. Escape or Close returns to the entry; "Remove photo" asks first; arrow keys
+    move between photos. Shown by PhotoViewerHost at the app root, with the rest of the app inert behind it.
+    Tab and Shift+Tab stay inside the viewer: focus sentinels at both ends wrap to the other end.
+*@
+<div class="sp-viewer" role="dialog" aria-modal="true" aria-label="@Label" @onkeydown="OnKeyAsync">
+    <span class="sp-focus-sentinel" tabindex="0" aria-hidden="true" @onfocus="FocusLastAsync"></span>
+    <div class="sp-viewer__bar">
+        <button type="button" class="link icon-only sp-viewer__close" aria-label="Close photo" title="Close" @ref="_close" @onclick="OnClose">
+            <LucideIcon Name="x" Size="24" />
+        </button>
+        <span class="sp-viewer__title">@Label</span>
+        @if (OnRemove.HasDelegate)
+        {
+            <button type="button" class="button button-small button-round color-red sp-viewer__remove" disabled="@Busy" @ref="_remove" @onclick="OnRemove">
+                <LucideIcon Name="trash-2" Size="16" /><span>@(Busy ? "Removing…" : "Remove photo")</span>
+            </button>
+        }
+    </div>
+    @if (Url is not null)
+    {
+        <img class="sp-viewer__image" src="@Url" alt="@Label" @onerror="OnImageError" />
+    }
+    else if (Error is not null)
+    {
+        <p class="sp-viewer__message" role="alert"><LucideIcon Name="image-off" Size="22" /><span>@Error</span></p>
+    }
+    else
+    {
+        <p class="sp-viewer__message" role="status"><span class="sp-viewer__spinner" aria-hidden="true"></span><span>Opening photo…</span></p>
+    }
+    <span class="sp-focus-sentinel" tabindex="0" aria-hidden="true" @onfocus="FocusFirstAsync"></span>
+</div>
+
+@code {
+    [Parameter] public string? Url { get; set; }
+    [Parameter] public string Label { get; set; } = "Receipt photo";
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnRemove { get; set; }
+    [Parameter] public EventCallback<int> OnStep { get; set; }
+    [Parameter] public EventCallback OnImageError { get; set; }
+
+    private ElementReference _close;
+    private ElementReference _remove;
+    private bool _focused;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focused) return;
+        _focused = true;
+        await FocusFirstAsync();
+    }
+
+    private async Task FocusFirstAsync()
+    {
+        try { await _close.FocusAsync(); } catch (InvalidOperationException) { }
+    }
+
+    /// <summary>Shift+Tab from the first control: go to the last one (Remove when it's there and enabled, else Close).</summary>
+    private async Task FocusLastAsync()
+    {
+        try { await (OnRemove.HasDelegate && !Busy ? _remove : _close).FocusAsync(); } catch (InvalidOperationException) { }
+    }
+
+    private async Task OnKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await OnClose.InvokeAsync();
+        else if (e.Key == "ArrowRight") await OnStep.InvokeAsync(1);
+        else if (e.Key == "ArrowLeft") await OnStep.InvokeAsync(-1);
+    }
+}

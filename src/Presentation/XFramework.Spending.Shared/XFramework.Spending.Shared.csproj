@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <LangVersion>15</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <RootNamespace>XFramework.Spending.Shared</RootNamespace>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <!-- Shared by the standalone Blazor WebAssembly host and the MAUI Blazor Hybrid host. -->
+    <ItemGroup>
+        <SupportedPlatform Include="browser" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.AspNetCore.Components.Web" />
+        <PackageReference Include="BlazorBlueprint.Icons.Lucide" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\XFramework.Spending.Core\XFramework.Spending.Core.csproj" />
+    </ItemGroup>
+
+</Project>

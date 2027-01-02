@@ -1,0 +1,102 @@
+@*
+    Column chart for one currency: one or more series per x position (e.g. income and spending per month), one y axis.
+    Columns are at most 24px wide with 4px rounded tops and a square base, 2px apart. Tap, hover or use the arrow keys
+    to move the readout above the chart, which lists every series at that position (values first). The readout
+    starts on the latest position. The chart is a visual summary only: every value is also in the page's list view.
+*@
+@{
+    const double W = 340, H = 180, Top = 10, Bottom = 24, Left = 46, Right = 4;
+    const double PlotW = W - Left - Right, PlotH = H - Top - Bottom;
+    var max = Points.Count == 0 ? 0 : Points.Max(p => p.Values.DefaultIfEmpty(0).Max());
+    var (top, step) = Charts.NiceScale(max);
+    var ticks = (int)Math.Round(top / step);
+    var n = Math.Max(Points.Count, 1);
+    var band = PlotW / n;
+    var k = Math.Max(Series.Count, 1);
+    var barW = Math.Max(3, Math.Min(24, (band * 0.72 - 2 * (k - 1)) / k));
+    var groupW = barW * k + 2 * (k - 1);
+    var sel = Selected;
+    var everyOther = n > 7;
+}
+<div class="sp-chart" tabindex="0" role="group" aria-roledescription="chart"
+     aria-label="@($"{AriaLabel}. Use the left and right arrow keys to read each {Unit}.")" @onkeydown="OnKey">
+    <div class="sp-chart__readout" aria-live="polite" aria-atomic="true">
+        @if (sel >= 0 && sel < Points.Count)
+        {
+            var point = Points[sel];
+            <span class="sp-chart__when">@point.LongLabel</span>
+            <span class="sp-chart__values">
+                @for (var s = 0; s < Series.Count; s++)
+                {
+                    var value = s < point.Values.Count ? point.Values[s] : 0;
+                    <span class="sp-chart__value">
+                        <i class="sp-key" style="background:@Series[s].Color" aria-hidden="true"></i>
+                        <strong class="sp-amount">@SpendingInsights.Money(value, Currency)</strong>
+                        <span class="sp-chart__series">@Series[s].Name</span>
+                    </span>
+                }
+            </span>
+        }
+    </div>
+    <svg class="sp-chart__svg" viewBox="0 0 340 180" aria-hidden="true" focusable="false">
+        @for (var t = 0; t <= ticks; t++)
+        {
+            var y = Top + PlotH - t * PlotH / ticks;
+            <line class="@(t == 0 ? "sp-chart__axis" : "sp-chart__grid")" x1="@Charts.N(Left)" x2="@Charts.N(W - Right)" y1="@Charts.N(y)" y2="@Charts.N(y)" />
+            @Charts.SvgText("sp-chart__tick", Left - 6, y + 3.5, "end", Charts.Compact(step * t, Currency))
+        }
+        @for (var i = 0; i < Points.Count; i++)
+        {
+            var index = i;
+            var point = Points[i];
+            var x0 = Left + i * band;
+            if (i == sel)
+            {
+                <rect class="sp-chart__band" x="@Charts.N(x0 + 1)" y="@Charts.N(Top - 4)" width="@Charts.N(band - 2)" height="@Charts.N(PlotH + 4)" rx="6" />
+            }
+            <g class="sp-chart__group" style="--i:@i" @key="point.Label + point.LongLabel">
+                @for (var s = 0; s < Series.Count; s++)
+                {
+                    var value = s < point.Values.Count ? point.Values[s] : 0;
+                    if (value <= 0 || top <= 0) continue;
+                    var h = Math.Max(1, (double)(value / top) * PlotH);
+                    var x = x0 + (band - groupW) / 2 + s * (barW + 2);
+                    <path class="sp-chart__bar" d="@Charts.ColumnPath(x, Top + PlotH - h, barW, h)" fill="@Series[s].Color" />
+                }
+            </g>
+            @if (!everyOther || i == sel || (Points.Count - 1 - i) % 2 == 0)
+            {
+                @Charts.SvgText(i == sel ? "sp-chart__label is-on" : "sp-chart__label", x0 + band / 2, H - 7, "middle", point.Label)
+            }
+            <rect class="sp-chart__hit" x="@Charts.N(x0)" y="0" width="@Charts.N(band)" height="@Charts.N(H)"
+                  @onclick="() => Select(index)" @onmouseenter="() => Select(index)" />
+        }
+    </svg>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ChartSeries> Series { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<ChartPoint> Points { get; set; } = [];
+    [Parameter, EditorRequired] public string Currency { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string AriaLabel { get; set; } = string.Empty;
+    /// <summary>What one x position is, for the keyboard hint ("month").</summary>
+    [Parameter] public string Unit { get; set; } = "month";
+
+    private int? _selected;
+    private int Selected => _selected is { } s && s < Points.Count ? s : Points.Count - 1;
+
+    private void Select(int index) => _selected = index;
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (Points.Count == 0) return;
+        _selected = e.Key switch
+        {
+            "ArrowLeft" => Math.Max(0, Selected - 1),
+            "ArrowRight" => Math.Min(Points.Count - 1, Selected + 1),
+            "Home" => 0,
+            "End" => Points.Count - 1,
+            _ => _selected
+        };
+    }
+}

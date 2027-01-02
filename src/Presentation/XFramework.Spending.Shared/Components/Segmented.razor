@@ -1,0 +1,38 @@
+@typeparam TValue
+
+@* Framework7 strong segmented control (iOS: sliding thumb; Material: connected buttons), as a radio group. *@
+<div class="segmented segmented-strong @Class" role="radiogroup" aria-label="@Label">
+    @for (var i = 0; i < Options.Count; i++)
+    {
+        var option = Options[i];
+        var on = EqualityComparer<TValue>.Default.Equals(option.Value, Value);
+        <button type="button" role="radio" aria-checked="@(on ? "true" : "false")" class="button @(on ? "button-active" : null)"
+                disabled="@Disabled" @onclick="() => Select(option.Value)">@option.Text</button>
+    }
+    <span class="segmented-highlight" style="--f7-segmented-highlight-active:@ActiveIndex"></span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<(TValue Value, string Text)> Options { get; set; } = [];
+    [Parameter, EditorRequired] public TValue Value { get; set; } = default!;
+    [Parameter] public EventCallback<TValue> ValueChanged { get; set; }
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public string? Class { get; set; }
+
+    private int ActiveIndex
+    {
+        get
+        {
+            for (var i = 0; i < Options.Count; i++)
+                if (EqualityComparer<TValue>.Default.Equals(Options[i].Value, Value)) return i;
+            return 0;
+        }
+    }
+
+    private async Task Select(TValue value)
+    {
+        if (EqualityComparer<TValue>.Default.Equals(value, Value)) return;
+        await ValueChanged.InvokeAsync(value);
+    }
+}

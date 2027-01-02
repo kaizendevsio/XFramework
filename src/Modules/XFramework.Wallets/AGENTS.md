@@ -43,6 +43,19 @@ not ordinary CRUD.
 
 ## Integration Rules
 
+- Spending activity (`/api/wallets/spending/activity`) is an owner-only ledger read
+  requiring `wallets:view` and the root Wallets feature. It never accepts a target
+  credential or delegates to another tenant, even for administrators. It projects
+  available-balance postings and operation remarks over a bounded UTC period;
+  it introduces no separate balance source or financial write path.
+- Spending customization and entry annotations belong to the authenticated owner
+  and tenant. Keep their optimistic versions and archive categories/labels rather
+  than deleting referenced IDs. Metadata edits must never repost ledger money.
+  `/api/wallets/spending/entries/record` delegates money to existing idempotent
+  increment/decrement operations; retries finish annotations using the same key.
+  Filter activity by annotated effective UTC date before paging, retaining the
+  original ledger creation time for audit.
+
 - Prefer generated `IWalletsServiceWrapper` methods from `IBoltRequest`
   contracts for cross-module and Portal calls.
 - Pass `hostEnvironment` to `AddXFrameworkBoltClient` so non-Development

@@ -1,0 +1,142 @@
+@inject SpendingState State
+@inject PhotoInterop Photos
+@implements IDisposable
+@*
+    Receipt photos on an entry: thumbnails (tap to view full size), "Add photo" until the limit. Removing happens in
+    the viewer. View URLs always come through the state cache, which renews short-lived URLs before they expire; a
+    thumbnail that fails to load asks again once, and a failed one can be tapped to retry.
+*@
+<div class="block-title sp-block-title">
+    <span>Photos</span>
+    @if (Entry.Photos.Count > 0)
+    {
+        <span class="sp-block-title__aside">@Entry.Photos.Count of @SpendingPhotoLimits.MaxPerEntry</span>
+    }
+</div>
+<div class="block sp-block-tight">
+    <div class="sp-photo-grid">
+        @for (var i = 0; i < Entry.Photos.Count; i++)
+        {
+            var photo = Entry.Photos[i];
+            var index = i;
+            <button type="button" class="sp-photo-thumb" @key="photo.Id" @ref="_thumbs[index]" @onclick="() => OpenAsync(index)"
+                    aria-label="@($"Receipt photo {index + 1} of {Entry.Photos.Count}")" title="View photo">
+                @if (_urls.TryGetValue(photo.Id, out var url))
+                {
+                    <img src="@url" alt="" loading="lazy" @onerror="() => ReloadAsync(photo.Id)" />
+                }
+                else if (_failed.Contains(photo.Id))
+                {
+                    <LucideIcon Name="image-off" Size="22" /><span class="sp-visually-hidden">, couldn't load. Tap to try again.</span>
+                }
+                else
+                {
+                    <span class="sp-skel sp-photo-thumb__skel"></span>
+                }
+            </button>
+        }
+        @if (Entry.Photos.Count < SpendingPhotoLimits.MaxPerEntry)
+        {
+            <PhotoPicker Tile="true" Busy="@_adding" Disabled="@_adding" OnPicked="AddAsync" OnError="e => _error = e" />
+        }
+    </div>
+    @if (_error is not null)
+    {
+        <p class="sp-inline-error" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingEntry Entry { get; set; } = default!;
+
+    private readonly Dictionary<Guid, string> _urls = [];
+    private readonly HashSet<Guid> _failed = [];
+    private readonly HashSet<Guid> _reloaded = [];
+    private ElementReference[] _thumbs = new ElementReference[SpendingPhotoLimits.MaxPerEntry];
+    private int _focusAfterClose = -1;
+    private bool _adding;
+    private string? _error;
+
+    protected override void OnInitialized() => State.PhotoViewerClosed += OnViewerClosed;
+
+    public void Dispose() => State.PhotoViewerClosed -= OnViewerClosed;
+
+    private void OnViewerClosed(Guid entryId, int index)
+    {
+        if (entryId != Entry.Id) return;
+        _focusAfterClose = Math.Min(index, Entry.Photos.Count - 1);
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusAfterClose < 0) return;
+        var index = _focusAfterClose;
+        _focusAfterClose = -1;
+        if (index >= 0 && index < Entry.Photos.Count)
+            try { await _thumbs[index].FocusAsync(); } catch (InvalidOperationException) { }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        foreach (var gone in _urls.Keys.Where(id => Entry.Photos.All(p => p.Id != id)).ToList()) _urls.Remove(gone);
+        foreach (var photo in Entry.Photos.Where(p => !_failed.Contains(p.Id)).ToList())
+            await LoadAsync(photo.Id); // cached in the state until shortly before it expires
+    }
+
+    private async Task<bool> LoadAsync(Guid photoId)
+    {
+        try
+        {
+            _urls[photoId] = await State.PhotoUrlAsync(Entry.Id, photoId);
+            _failed.Remove(photoId);
+            return true;
+        }
+        catch (SpendingException)
+        {
+            _urls.Remove(photoId);
+            _failed.Add(photoId);
+            return false;
+        }
+        finally { StateHasChanged(); }
+    }
+
+    private async Task ReloadAsync(Guid photoId)
+    {
+        State.ForgetPhotoUrl(photoId);
+        _urls.Remove(photoId);
+        if (!_reloaded.Add(photoId)) { _failed.Add(photoId); StateHasChanged(); return; }
+        await LoadAsync(photoId);
+    }
+
+    private async Task OpenAsync(int index)
+    {
+        _error = null;
+        var photo = Entry.Photos[index];
+        if (_failed.Contains(photo.Id))
+        {
+            _reloaded.Remove(photo.Id);
+            if (!await LoadAsync(photo.Id)) { _error = "This photo can't be opened right now. Try again later."; return; }
+        }
+        State.OpenPhotoViewer(Entry.Id, index);
+    }
+
+    private async Task AddAsync(PickedPhoto picked)
+    {
+        _error = null;
+        _adding = true;
+        try
+        {
+            var bytes = await Photos.TakeBytesAsync(picked);
+            await State.AttachPhotoAsync(Entry.Id, bytes, picked.ContentType);
+            State.ShowToast("Photo added", "Saved with this entry");
+        }
+        catch (SpendingException ex) { _error = ex.Message; }
+        catch (Exception) { _error = "The photo couldn't be added. Try again."; }
+        finally
+        {
+            await Photos.ReleaseAsync(picked);
+            _adding = false;
+        }
+    }
+}

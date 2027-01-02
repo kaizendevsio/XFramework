@@ -1,0 +1,87 @@
+@inject SpendingState State
+
+@* Day-grouped activity as a Framework7 inset media list. Tapping an entry opens its detail page. *@
+@if (Entries.Count == 0)
+{
+    @EmptyContent
+}
+else
+{
+    <div class="list list-strong inset list-dividers media-list sp-entries">
+        @foreach (var day in Entries.GroupBy(x => x.Date.UtcDateTime.Date))
+        {
+            <div class="list-group">
+                <ul aria-label="@DayLabel(day.Key)">
+                    <li class="list-group-title">@DayLabel(day.Key)</li>
+                    @foreach (var entry in day)
+                    {
+                        var hasNote = !string.IsNullOrWhiteSpace(entry.Note);
+                        var fresh = Now - entry.Date < TimeSpan.FromSeconds(20) && Now >= entry.Date;
+                        <li @key="entry.Id" class="@(fresh ? "sp-row-new" : null)">
+                            <button type="button" class="item-link item-content" @onclick="() => State.OpenEntryAsync(entry)">
+                                <div class="item-media"><CategoryBadge Category="@entry.Category" CategoryId="@entry.CategoryId" Kind="@entry.Kind" /></div>
+                                <div class="item-inner">
+                                    <div class="item-title-row">
+                                        <div class="item-title">@(hasNote ? entry.Note : entry.Category)</div>
+                                        <div class="item-after sp-amount sp-amount--@entry.Kind.ToString().ToLowerInvariant()">
+                                            <span class="sp-visually-hidden">@SpendingInsights.KindLabel(entry.Kind): </span>@SpendingInsights.SignedAmount(entry)
+                                        </div>
+                                    </div>
+                                    <div class="item-subtitle sp-entry-meta">
+                                        <span class="sp-entry-meta__where">
+                                            @Where(entry, hasNote)
+                                            @if (entry.Photos.Count > 0)
+                                            {
+                                                <span class="sp-row-photos" title="@($"{entry.Photos.Count} receipt {(entry.Photos.Count == 1 ? "photo" : "photos")}")">
+                                                    <LucideIcon Name="camera" Size="13" /><span class="sp-visually-hidden">, @entry.Photos.Count @(entry.Photos.Count == 1 ? "photo" : "photos")</span>@(entry.Photos.Count > 1 ? entry.Photos.Count.ToString(CultureInfo.InvariantCulture) : null)
+                                                </span>
+                                            }
+                                        </span>
+                                        <time class="sp-entry-meta__time" datetime="@entry.Date.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)">@entry.Date.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                                    </div>
+                                    @if (entry.LabelIds.Count > 0)
+                                    {
+                                        <div class="sp-labels">
+                                            @foreach (var id in entry.LabelIds)
+                                            {
+                                                var label = State.FindLabel(id);
+                                                <span class="sp-label"><i class="sp-key" style="background:@Charts.ColorOf(label?.Color)" aria-hidden="true"></i>@(label?.Name ?? "Removed label")</span>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </button>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SpendingEntry> Entries { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<SpendingWallet> Wallets { get; set; } = [];
+    [Parameter] public DateTimeOffset Now { get; set; }
+    [Parameter] public RenderFragment? EmptyContent { get; set; }
+
+    private string WalletName(Guid id) => Wallets.FirstOrDefault(x => x.Id == id)?.Name ?? "Wallet";
+
+    // "Groceries from Everyday", "Freelance into Everyday"; when the category is already the title: "From Everyday".
+    private string Where(SpendingEntry entry, bool hasNote)
+    {
+        var preposition = entry.Kind switch { EntryKind.Expense => "from", EntryKind.Income => "into", _ => "in" };
+        var wallet = WalletName(entry.WalletId);
+        return hasNote
+            ? $"{entry.Category} {preposition} {wallet}"
+            : $"{char.ToUpperInvariant(preposition[0])}{preposition[1..]} {wallet}";
+    }
+
+    private string DayLabel(DateTime day)
+    {
+        var today = Now.UtcDateTime.Date;
+        if (day == today) return "Today";
+        if (day == today.AddDays(-1)) return "Yesterday";
+        return day.ToString("dddd, d MMMM", CultureInfo.InvariantCulture);
+    }
+}

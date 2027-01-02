@@ -10,7 +10,11 @@ namespace Bolt.Media;
 /// <summary>
 /// Decoded media frame data delivered to consumers.
 /// </summary>
-public readonly record struct MediaFrameData(uint SequenceNumber, uint Timestamp, ReadOnlyMemory<byte> Data, bool IsKeyframe);
+public readonly record struct MediaFrameData(uint SequenceNumber, uint Timestamp, ReadOnlyMemory<byte> Data, bool IsKeyframe)
+{
+    /// <summary>Local receive boundary, not a wire epoch. Consumers must reject an obsolete generation.</summary>
+    public long ReceiveGeneration { get; init; }
+}
 
 /// <summary>
 /// A media-specific stream for sending/receiving encoded audio/video frames.
@@ -36,7 +40,11 @@ public sealed class BoltMediaStream : IAsyncDisposable
     private readonly Channel<MediaFrameData> _inbound;
     // At most two maximum-sized video pictures; decrypt one packet per stream at a time.
     // A websocket read can contain >32 fragments. Async fan-out exhausted the shared SFrame gate.
-    private readonly Channel<(uint Sequence, uint Timestamp, byte[] Data, byte Flags)> _received;
+    private readonly Channel<(uint Sequence, uint Timestamp, byte[] Data, byte Flags, long Generation)> _received;
+    private readonly object _receiveGate = new();
+    private long _receiveGeneration;
+    private bool _receivePaused;
+    private bool _receiveBarrierEnabled;
     private readonly Task _receivePump;
     private uint _nextSequence;
     private uint _timestampCounter;
@@ -135,8 +143,8 @@ public sealed class BoltMediaStream : IAsyncDisposable
         {
             FullMode = BoundedChannelFullMode.DropOldest
         }, _ => Interlocked.Increment(ref _localDrops));
-        _received = Channel.CreateBounded<(uint, uint, byte[], byte)>(new BoundedChannelOptions(192)
-        { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest }, _ => Interlocked.Increment(ref _localDrops));
+        _received = Channel.CreateBounded<(uint, uint, byte[], byte, long)>(new BoundedChannelOptions(192)
+        { FullMode = BoundedChannelFullMode.DropOldest }, _ => Interlocked.Increment(ref _localDrops));
         _receivePump = ReceiveAsync();
     }
 
@@ -177,7 +185,53 @@ public sealed class BoltMediaStream : IAsyncDisposable
     /// <summary>Bound and serialize ingress before asynchronous decryption.</summary>
     internal void QueueReceivedFrame(uint sequence, uint timestamp, byte[] data, byte flags)
     {
-        if (!_closed) _received.Writer.TryWrite((sequence, timestamp, data, flags));
+        lock (_receiveGate)
+        {
+            if (!_closed && !_receivePaused)
+                _received.Writer.TryWrite((sequence, timestamp, data, flags, _receiveGeneration));
+        }
+    }
+
+    /// <summary>The local receive generation to bind to a consumer after a pause.</summary>
+    public long ReceiveGeneration => Interlocked.Read(ref _receiveGeneration);
+
+    /// <summary>
+    /// Stop ingress, discard queued frames and invalidate in-flight decryption without losing MediaConfig.
+    /// Pause the consumer first; frames it already holds cannot be recalled. Its next pump must check each
+    /// frame's ReceiveGeneration. This boundary does not change wire sequence numbers or crypto replay state.
+    /// Native consumers own their codec/playout buffers; legacy stream FEC/PLC/jitter buffering is incompatible.
+    /// </summary>
+    public void PauseReceiving()
+    {
+        lock (_receiveGate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_fecDecoder != null || _plc != null || _jitterBuffer != null)
+                throw new InvalidOperationException("Receive boundaries require consumer-owned recovery and playout buffers.");
+            _receiveBarrierEnabled = true;
+            _receivePaused = true;
+            Interlocked.Increment(ref _receiveGeneration);
+            while (_received.Reader.TryRead(out _)) { }
+            while (_inbound.Reader.TryRead(out var frame))
+                ClearFrame(frame.Data);
+            _receivedAnyFrame = false;
+        }
+    }
+
+    /// <summary>Resume only after installing/activating the verified epoch and clearing consumer buffers.</summary>
+    public void ResumeReceiving()
+    {
+        lock (_receiveGate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            _receivePaused = false;
+        }
+    }
+
+    private static void ClearFrame(ReadOnlyMemory<byte> data)
+    {
+        if (System.Runtime.InteropServices.MemoryMarshal.TryGetArray(data, out var array))
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(array.AsSpan());
     }
 
     private async Task ReceiveAsync()
@@ -185,15 +239,20 @@ public sealed class BoltMediaStream : IAsyncDisposable
         await foreach (var packet in _received.Reader.ReadAllAsync())
         {
             if (_closed) break;
-            await EnqueueFrameAsync(packet.Sequence, packet.Timestamp, packet.Data, packet.Flags);
+            await ProcessFrameAsync(packet.Sequence, packet.Timestamp, packet.Data, packet.Flags,
+                registerForFec: true, packet.Generation);
         }
     }
 
     /// <summary>Enable FEC (XOR parity across frame groups).</summary>
     public void EnableFec(int groupSize = 4)
     {
-        _fecEncoder = new FecEncoder(groupSize);
-        _fecDecoder = new FecDecoder();
+        lock (_receiveGate)
+        {
+            if (_receiveBarrierEnabled) throw new InvalidOperationException("Receive boundaries use consumer-owned recovery.");
+            _fecEncoder = new FecEncoder(groupSize);
+            _fecDecoder = new FecDecoder();
+        }
     }
 
     /// <summary>Enable payload encryption using .NET-native crypto. The caller must authenticate exchanged peer keys.</summary>
@@ -291,7 +350,11 @@ public sealed class BoltMediaStream : IAsyncDisposable
     public void EnablePlc(int frameSize = 960)
     {
         if (!IsAudio) return;
-        _plc = new PacketLossConcealment(frameSize);
+        lock (_receiveGate)
+        {
+            if (_receiveBarrierEnabled) throw new InvalidOperationException("Receive boundaries use consumer-owned recovery.");
+            _plc = new PacketLossConcealment(frameSize);
+        }
     }
 
     /// <summary>
@@ -299,10 +362,14 @@ public sealed class BoltMediaStream : IAsyncDisposable
     /// </summary>
     public MediaJitterBuffer EnableJitterBuffer()
     {
-        if (_jitterBuffer != null) return _jitterBuffer;
-        _jitterBuffer = new MediaJitterBuffer(IsAudio);
-        _jitterBuffer.Start();
-        return _jitterBuffer;
+        lock (_receiveGate)
+        {
+            if (_receiveBarrierEnabled) throw new InvalidOperationException("Receive boundaries use consumer-owned playout.");
+            if (_jitterBuffer != null) return _jitterBuffer;
+            _jitterBuffer = new MediaJitterBuffer(IsAudio);
+            _jitterBuffer.Start();
+            return _jitterBuffer;
+        }
     }
 
     /// <summary>
@@ -350,7 +417,7 @@ public sealed class BoltMediaStream : IAsyncDisposable
             _nackTracker?.RecordRetransmitReceived(recoveredSequence);
             var timestamp = InferTimestamp(recoveredSequence);
             var flags = _encryptionRequired ? (byte)0x10 : (byte)0;
-            await ProcessFrameAsync(recoveredSequence, timestamp, recoveredPayload, flags, registerForFec: false);
+            await ProcessFrameAsync(recoveredSequence, timestamp, recoveredPayload, flags, registerForFec: false, ReceiveGeneration);
         }
     }
 
@@ -559,16 +626,20 @@ public sealed class BoltMediaStream : IAsyncDisposable
         => EnqueueFrameAsync(seq, timestamp, data, flags).AsTask().GetAwaiter().GetResult();
 
     public ValueTask EnqueueFrameAsync(uint seq, uint timestamp, ReadOnlyMemory<byte> data, byte flags) =>
-        ProcessFrameAsync(seq, timestamp, data, flags, registerForFec: true);
+        ProcessFrameAsync(seq, timestamp, data, flags, registerForFec: true, ReceiveGeneration);
 
     private async ValueTask ProcessFrameAsync(
         uint seq,
         uint timestamp,
         ReadOnlyMemory<byte> data,
         byte flags,
-        bool registerForFec)
+        bool registerForFec,
+        long generation)
     {
-        if (_closed) return;
+        lock (_receiveGate)
+        {
+            if (_closed || _receivePaused || generation != _receiveGeneration) return;
+        }
 
         var isKeyframe = (flags & 0x01) != 0;
         var isEncrypted = (flags & 0x10) != 0;
@@ -596,44 +667,53 @@ public sealed class BoltMediaStream : IAsyncDisposable
             data.CopyTo(frameData);
         }
 
-        // PLC: record good frame for potential concealment
-        _plc?.RecordGoodFrame(frameData);
-
-        // Delay-based congestion control: track receive timing
-        _delayController?.RecordFrame(timestamp, Environment.TickCount64);
-
-        // Track for NACK
-        _nackTracker?.RecordReceived(seq);
-
-        var isNewHighest = !_receivedAnyFrame || MediaSequence.IsNewer(seq, _lastReceivedSeq);
-        var gap = _receivedAnyFrame && isNewHighest
-            ? MediaSequence.ForwardDistance(_lastReceivedSeq, seq)
-            : 0;
-
-        // PLC: fill gaps with concealment frames for audio
-        if (_plc != null && _fecDecoder == null && gap is > 1 and <= 512)
+        lock (_receiveGate)
         {
-            for (uint offset = 1; offset < gap; offset++)
+            if (_closed || _receivePaused || generation != _receiveGeneration)
             {
-                var missing = unchecked(_lastReceivedSeq + offset);
-                var concealed = _plc.GenerateConcealmentFrame();
-                DeliverFrame(new MediaFrameData(missing, InferTimestamp(missing), concealed, false));
+                ClearFrame(frameData);
+                return;
             }
+
+            // PLC: record good frame for potential concealment
+            _plc?.RecordGoodFrame(frameData);
+
+            // Delay-based congestion control: track receive timing
+            _delayController?.RecordFrame(timestamp, Environment.TickCount64);
+
+            // Track for NACK
+            _nackTracker?.RecordReceived(seq);
+
+            var isNewHighest = !_receivedAnyFrame || MediaSequence.IsNewer(seq, _lastReceivedSeq);
+            var gap = _receivedAnyFrame && isNewHighest
+                ? MediaSequence.ForwardDistance(_lastReceivedSeq, seq)
+                : 0;
+
+            // PLC: fill gaps with concealment frames for audio
+            if (_plc != null && _fecDecoder == null && gap is > 1 and <= 512)
+            {
+                for (uint offset = 1; offset < gap; offset++)
+                {
+                    var missing = unchecked(_lastReceivedSeq + offset);
+                    var concealed = _plc.GenerateConcealmentFrame();
+                    DeliverFrame(new MediaFrameData(missing, InferTimestamp(missing), concealed, false));
+                }
+            }
+
+            // Register frame with FEC decoder for potential future recovery
+            if (registerForFec)
+                _fecDecoder?.AddFrame(seq, data);
+
+            if (isNewHighest)
+            {
+                _lastReceivedSeq = seq;
+                _lastReceivedTimestamp = timestamp;
+                _receivedAnyFrame = true;
+            }
+
+            // Deliver the actual frame
+            DeliverFrame(new MediaFrameData(seq, timestamp, frameData, isKeyframe) { ReceiveGeneration = generation });
         }
-
-        // Register frame with FEC decoder for potential future recovery
-        if (registerForFec)
-            _fecDecoder?.AddFrame(seq, data);
-
-        if (isNewHighest)
-        {
-            _lastReceivedSeq = seq;
-            _lastReceivedTimestamp = timestamp;
-            _receivedAnyFrame = true;
-        }
-
-        // Deliver the actual frame
-        DeliverFrame(new MediaFrameData(seq, timestamp, frameData, isKeyframe));
     }
 
     private uint InferTimestamp(uint sequenceNumber)
@@ -679,9 +759,12 @@ public sealed class BoltMediaStream : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (_closed) return;
-        _closed = true;
-        _received.Writer.TryComplete();
+        lock (_receiveGate)
+        {
+            if (_closed) return;
+            _closed = true;
+            _received.Writer.TryComplete();
+        }
         await _receivePump;
         _inbound.Writer.TryComplete();
         if (_nackTracker != null) await _nackTracker.DisposeAsync();

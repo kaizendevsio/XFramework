@@ -24,7 +24,8 @@ public sealed class StorageBoltScopeContractTests
         "ValidateStorageFileReferenceEndpoint",
         "ListStorageUploadPartsEndpoint",
         "ValidateChatStorageFileReferenceEndpoint",
-        "GetChatStorageDownloadUrlEndpoint"
+        "GetChatStorageDownloadUrlEndpoint",
+        "GetSpendingReceiptDownloadUrlEndpoint"
     ];
 
     private static readonly HashSet<string> ServiceTargetWriteHandlers =
@@ -43,7 +44,7 @@ public sealed class StorageBoltScopeContractTests
             .Where(item => item.Attribute is not null)
             .ToList();
 
-        handlers.Should().HaveCount(22);
+        handlers.Should().HaveCount(26);
         foreach (var handler in handlers)
         {
             var expectedScope = ReadHandlers.Contains(handler.Type.Name)
@@ -64,6 +65,25 @@ public sealed class StorageBoltScopeContractTests
         attribute.AllowedServiceCallers.Should().Equal(XFrameworkServiceNames.IdentityServer);
         attribute.RequiredActorCapabilities.Should().BeEmpty();
         attribute.ActorRequirement.Should().Be(XFramework.Integration.Security.ActorRequirement.Required);
+    }
+
+    [Test]
+    public void SpendingReceipts_RequireWalletsCaller_ButNoStorageCapabilityForTheActor()
+    {
+        var handlers = typeof(GetStorageFileMetadataEndpoint).Assembly.GetTypes()
+            .Where(type => type.Namespace == "Storage.Api.Features.SpendingReceipts")
+            .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .Select(method => (Type: type, Attribute: method.GetCustomAttribute<BoltHandlerAttribute>())))
+            .Where(item => item.Attribute is not null).ToList();
+        handlers.Select(h => h.Type.Name).Should().BeEquivalentTo(
+            "UploadSpendingReceiptFileEndpoint", "GetSpendingReceiptDownloadUrlEndpoint",
+            "DeleteSpendingReceiptFileEndpoint", "ClaimSpendingReceiptFileEndpoint");
+        foreach (var handler in handlers)
+        {
+            handler.Attribute!.AllowedServiceCallers.Should().Equal(XFrameworkServiceNames.Wallets);
+            handler.Attribute.RequiredActorCapabilities.Should().BeEmpty("Wallets checks entry ownership; users never get storage:manage");
+            handler.Attribute.ActorRequirement.Should().Be(XFramework.Integration.Security.ActorRequirement.Required);
+        }
     }
 
     [Test]

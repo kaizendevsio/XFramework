@@ -1,0 +1,92 @@
+@inherits SpendingComponentBase
+
+@{
+    var wallets = State.VisibleWallets;
+    var hidden = State.Wallets.Count - wallets.Count;
+    var canAdd = State.AvailableWalletOptions.Count > 0;
+    var currencies = wallets.Select(w => w.Currency).Distinct().ToList();
+    var canMove = wallets.GroupBy(w => w.Currency).Any(g => g.Count() > 1);
+}
+<Navbar Title="Wallets" Large="true">
+    <Right>
+        @if (canMove)
+        {
+            <button type="button" class="link icon-only" aria-label="Move money between wallets" title="Move money" @onclick="State.OpenTransferDialog">
+                <i class="icon" aria-hidden="true"><LucideIcon Name="arrow-right-left" Size="22" /></i>
+            </button>
+        }
+        @if (canAdd)
+        {
+            <button type="button" class="link icon-only" aria-label="New wallet" title="New wallet" @onclick="State.OpenCreateWalletDialog">
+                <i class="icon" aria-hidden="true"><LucideIcon Name="plus" Size="24" /></i>
+            </button>
+        }
+    </Right>
+</Navbar>
+<div class="page-content">
+    @if (!State.HasLoaded && State.IsLoading)
+    {
+        <div class="block" role="status" aria-label="Loading wallets">
+            <span class="sp-skel sp-skel--wallet"></span>
+            <span class="sp-skel sp-skel--wallet"></span>
+        </div>
+    }
+    else if (State.HasLoaded && wallets.Count == 0)
+    {
+        <EmptyState Icon="wallet" Title="No wallets yet"
+                    Body="@(State.WalletOptions.Count == 0 ? "Your workspace has no wallet types enabled yet. Ask your administrator to enable one." : "Create a wallet for each pocket of money you want to keep track of.")"
+                    ActionText="@(canAdd ? "Create a wallet" : null)" OnAction="State.OpenCreateWalletDialog" />
+    }
+    else
+    {
+        <div class="block sp-wallet-stack">
+            @for (var i = 0; i < wallets.Count; i++)
+            {
+                var w = wallets[i];
+                var (whole, fraction) = SpendingInsights.SplitAmount(w.Balance, w.Currency);
+                var look = State.PresentationOf(w.Id);
+                <button type="button" class="sp-wallet-card @(look is null ? $"sp-card--{SpendingInsights.WalletTone(i)}" : "sp-card--custom")"
+                        style="@(look is null ? null : $"--card-c:{Charts.ColorOf(look.Color)}")" @onclick="() => State.OpenWalletAsync(w)"
+                        aria-label="@($"{w.Name}, {SpendingInsights.Money(w.Balance, w.Currency)}. Open wallet")">
+                    <span class="sp-wallet-card__top">
+                        <span class="sp-wallet-card__name"><LucideIcon Name="@(look is null ? SpendingInsights.WalletIcon(w.Name) : Looks.Icon(look.Icon, "wallet"))" Size="18" />@w.Name</span>
+                        <span class="sp-wallet-card__code">@w.Currency</span>
+                    </span>
+                    <span class="sp-wallet-card__label">@(w.AvailableBalance != w.Balance ? $"{SpendingInsights.Money(w.AvailableBalance, w.Currency)} available" : "Balance")</span>
+                    <span class="sp-wallet-card__balance sp-amount">@whole<span>@fraction</span></span>
+                </button>
+            }
+        </div>
+
+        @if (currencies.Count > 1)
+        {
+            @* One line per currency: amounts in different currencies are never added together. *@
+            <div class="block-title">Totals</div>
+            <div class="list list-strong inset list-dividers">
+                <ul>
+                    @foreach (var c in currencies)
+                    {
+                        var count = wallets.Count(w => w.Currency == c);
+                        <li class="item-content">
+                            <div class="item-inner">
+                                <div class="item-title">@c<div class="item-footer">@count @(count == 1 ? "wallet" : "wallets")</div></div>
+                                <div class="item-after sp-amount sp-strong">@SpendingInsights.Money(wallets.Where(w => w.Currency == c).Sum(w => w.Balance), c)</div>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
+
+        <div class="list list-strong inset list-dividers">
+            <ul>
+                <li>
+                    <button type="button" class="item-link item-content" disabled="@(State.Customization is null)" @onclick="State.OpenWalletSettingsAsync">
+                        <div class="item-media"><LucideIcon Name="settings-2" Size="22" /></div>
+                        <div class="item-inner"><div class="item-title">Wallet settings@(hidden > 0 ? $" ({hidden} hidden)" : null)</div></div>
+                    </button>
+                </li>
+            </ul>
+        </div>
+    }
+</div>

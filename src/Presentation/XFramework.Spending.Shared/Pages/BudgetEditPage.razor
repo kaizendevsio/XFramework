@@ -1,0 +1,204 @@
+@inherits SpendingComponentBase
+
+@* Create or edit a budget: an amount in one currency for an explicit UTC period, with optional wallet, category and label rules. *@
+@{
+    var currencies = State.Wallets.Select(w => w.Currency).Append(_currency).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToList();
+    var wallets = State.OrderedWallets.Where(w => w.Currency == _currency).ToList();
+    var categories = State.CategoriesOf(EntryKind.Expense).Concat(_categories.Select(State.FindCategory).OfType<SpendingCategory>().Where(c => c.Archived)).ToList();
+    var thisMonth = State.CurrentMonth;
+}
+<Navbar Title="@(_isNew ? "New budget" : "Edit budget")" BackTo="@BackTo">
+    <Right>
+        <button type="button" class="link" disabled="@(State.IsSaving || State.Customization is null)" @onclick="SaveAsync">@(State.IsSaving ? "Saving…" : "Save")</button>
+    </Right>
+</Navbar>
+<div class="page-content">
+    <div class="list list-strong inset">
+        <ul>
+            <li class="item-content item-input">
+                <div class="item-inner">
+                    <label class="item-title item-label" for="sp-budget-name">Name</label>
+                    <div class="item-input-wrap">
+                        <input id="sp-budget-name" type="text" maxlength="40" autocomplete="off" required disabled="@State.IsSaving" placeholder="e.g. Eating out"
+                               value="@_name" @oninput="e => { _name = e.Value?.ToString() ?? string.Empty; _error = null; }" />
+                    </div>
+                </div>
+            </li>
+            <li class="item-content item-input">
+                <div class="item-inner">
+                    <label class="item-title item-label" for="sp-budget-amount">Amount (@_currency)</label>
+                    <div class="item-input-wrap">
+                        <input id="sp-budget-amount" type="text" inputmode="decimal" autocomplete="off" required disabled="@State.IsSaving" placeholder="0"
+                               value="@_amount" @oninput="e => { _amount = e.Value?.ToString() ?? string.Empty; _error = null; }" />
+                    </div>
+                </div>
+            </li>
+        </ul>
+    </div>
+    @if (currencies.Count > 1)
+    {
+        <div class="block sp-block-tight">
+            <Segmented TValue="string" Label="Currency" Value="@_currency" ValueChanged="SetCurrency" Options="@currencies.Select(c => (c, c)).ToList()" Disabled="@State.IsSaving" />
+        </div>
+    }
+
+    <div class="block-title">Period (UTC)</div>
+    <div class="block sp-block-tight">
+        <div class="sp-chips sp-chips--wrap" role="group" aria-label="Quick periods">
+            <button type="button" class="chip @(_from == thisMonth && _last == thisMonth.AddMonths(1).AddDays(-1) ? "sp-chip-on" : null)" disabled="@State.IsSaving" @onclick="() => SetMonth(thisMonth)">This month</button>
+            <button type="button" class="chip @(_from == thisMonth.AddMonths(1) && _last == thisMonth.AddMonths(2).AddDays(-1) ? "sp-chip-on" : null)" disabled="@State.IsSaving" @onclick="() => SetMonth(thisMonth.AddMonths(1))">Next month</button>
+            <button type="button" class="chip @(_from == thisMonth.AddMonths(-2) && _last == thisMonth.AddMonths(1).AddDays(-1) ? "sp-chip-on" : null)" disabled="@State.IsSaving" @onclick="() => { _from = thisMonth.AddMonths(-2); _last = thisMonth.AddMonths(1).AddDays(-1); }">Last 3 months</button>
+        </div>
+    </div>
+    <div class="list list-strong inset">
+        <ul>
+            <li class="item-content item-input">
+                <div class="item-inner">
+                    <label class="item-title item-label" for="sp-budget-from">First day</label>
+                    <div class="item-input-wrap"><input id="sp-budget-from" type="date" required disabled="@State.IsSaving" value="@Iso(_from)" @onchange="e => _from = Parse(e, _from)" /></div>
+                </div>
+            </li>
+            <li class="item-content item-input">
+                <div class="item-inner">
+                    <label class="item-title item-label" for="sp-budget-to">Last day</label>
+                    <div class="item-input-wrap"><input id="sp-budget-to" type="date" required disabled="@State.IsSaving" min="@Iso(_from)" value="@Iso(_last)" @onchange="e => _last = Parse(e, _last)" /></div>
+                </div>
+            </li>
+        </ul>
+    </div>
+    <div class="block-footer">Up to @CustomizationRules.MaxBudgetDays days.</div>
+
+    <div class="block-title">Wallets</div>
+    @Checks(wallets.Select(w => (w.Id, w.Name, (string?)null)).ToList(), _wallets, $"All {_currency} wallets count when none are ticked.")
+    <div class="block-title">Categories</div>
+    @Checks(categories.Select(c => (c.Id, c.Name, c.Archived ? "archived" : (string?)null)).ToList(), _categories, "All expense categories count when none are ticked.")
+    <div class="block-title">Labels</div>
+    <div class="block sp-block-tight">
+        <LabelChips Selected="_labels" SelectedChanged="v => _labels = v.ToList()" Disabled="@State.IsSaving" ShowEmpty="true" Max="CustomizationRules.MaxLabels" />
+        <p class="sp-form-hint">With labels chosen, only expenses carrying at least one of them count.</p>
+    </div>
+
+    @if (_error is not null)
+    {
+        <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingRoute Route { get; set; } = default!;
+    [Parameter] public string? BackTo { get; set; }
+
+    private bool _isNew;
+    private string _name = string.Empty;
+    private string _amount = string.Empty;
+    private string _currency = "USD";
+    private DateTime _from;
+    private DateTime _last;
+    private List<Guid> _wallets = [];
+    private List<Guid> _categories = [];
+    private List<Guid> _labels = [];
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _isNew = Route.Id == Guid.Empty;
+        _from = State.CurrentMonth;
+        _last = State.CurrentMonth.AddMonths(1).AddDays(-1);
+        _currency = State.SelectedCurrency ?? State.Preferences.MainCurrency;
+        if (State.FindBudget(Route.Id) is { } b)
+        {
+            _name = b.Name;
+            _amount = b.Amount.ToString(CultureInfo.InvariantCulture);
+            _currency = b.Currency;
+            _from = b.From;
+            _last = b.To.AddDays(-1);
+            _wallets = b.WalletIds.ToList();
+            _categories = b.CategoryIds.ToList();
+            _labels = b.LabelIds.ToList();
+        }
+    }
+
+    private void SetCurrency(string currency)
+    {
+        _currency = currency;
+        _wallets.Clear(); // wallets are per currency
+        _error = null;
+    }
+
+    private void SetMonth(DateTime month)
+    {
+        _from = month;
+        _last = month.AddMonths(1).AddDays(-1);
+    }
+
+    private static string Iso(DateTime d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private DateTime Parse(ChangeEventArgs e, DateTime fallback)
+    {
+        _error = null;
+        return DateTime.TryParseExact(e.Value?.ToString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d)
+            ? DateTime.SpecifyKind(d.Date, DateTimeKind.Utc) : fallback;
+    }
+
+    private RenderFragment Checks(IReadOnlyList<(Guid Id, string Name, string? Note)> items, List<Guid> selected, string hint) => __builder =>
+    {
+        @if (items.Count == 0)
+        {
+            <p class="sp-form-hint sp-form-hint--block">Nothing to choose here yet.</p>
+        }
+        else
+        {
+            <div class="list list-strong inset list-dividers">
+                <ul>
+                    @foreach (var item in items)
+                    {
+                        var id = item.Id;
+                        <li>
+                            <label class="item-checkbox item-checkbox-icon-start item-content">
+                                <input type="checkbox" checked="@selected.Contains(id)" disabled="@State.IsSaving"
+                                       @onchange="e => { if (e.Value is true) { if (!selected.Contains(id)) selected.Add(id); } else selected.Remove(id); _error = null; }" />
+                                <i class="icon icon-checkbox"></i>
+                                <div class="item-inner"><div class="item-title">@item.Name@if (item.Note is not null) {<span class="sp-chip__dim">, @item.Note</span>}</div></div>
+                            </label>
+                        </li>
+                    }
+                </ul>
+            </div>
+            <div class="block-footer">@hint</div>
+        }
+    };
+
+    private async Task SaveAsync()
+    {
+        if (State.IsSaving) return;
+        _error = null;
+        try
+        {
+            var name = CustomizationRules.Name(_name, "budget");
+            if (!decimal.TryParse(_amount.Trim().Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount))
+                throw new SpendingException("Enter the budget amount, like 250 or 250.50.");
+            var budget = new SpendingBudget
+            {
+                Id = _isNew ? Guid.NewGuid() : Route.Id, Name = name, Currency = _currency, Amount = amount,
+                From = DateTime.SpecifyKind(_from.Date, DateTimeKind.Utc), To = DateTime.SpecifyKind(_last.Date.AddDays(1), DateTimeKind.Utc),
+                WalletIds = _wallets.ToList(), CategoryIds = _categories.ToList(), LabelIds = _labels.ToList(),
+                Archived = State.FindBudget(Route.Id)?.Archived ?? false
+            };
+            await State.SaveCustomizationAsync(p =>
+            {
+                var list = p.Budgets.ToList();
+                var index = list.FindIndex(b => b.Id == budget.Id);
+                if (index >= 0) list[index] = budget;
+                else list.Add(budget);
+                return p with { Budgets = list };
+            });
+            State.ShowToast(_isNew ? "Budget created" : "Budget saved", $"{name}, {Budgets.Period(budget)}");
+            await State.BackAsync();
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

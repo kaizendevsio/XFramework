@@ -1,0 +1,149 @@
+@inherits SpendingComponentBase
+
+@{
+    var budget = State.FindBudget(Route.Id);
+}
+<Navbar Title="@(budget?.Name ?? "Budget")" BackTo="@BackTo">
+    <Right>
+        @if (budget is not null)
+        {
+            <button type="button" class="link" disabled="@State.IsSaving" @onclick="() => State.OpenBudgetEditAsync(budget.Id)">Edit</button>
+        }
+    </Right>
+</Navbar>
+<div class="page-content">
+    @if (budget is null)
+    {
+        <EmptyState Icon="target" Title="This budget isn't available" Body="It may have been changed on another device. Go back and refresh." />
+    }
+    else
+    {
+        var p = Budgets.Progress(State, budget);
+        var c = budget.Currency;
+        var daysLeft = Math.Max(0, (int)Math.Ceiling((budget.To - State.Now.UtcDateTime).TotalDays));
+        <div class="block sp-entry-hero">
+            <p class="sp-entry-hero__title">@Budgets.Period(budget), in @c</p>
+            <p class="sp-entry-hero__amount sp-amount">@SpendingInsights.Money(p.Spent, c)</p>
+            <p class="sp-entry-hero__title">spent of @SpendingInsights.Money(budget.Amount, c)</p>
+        </div>
+        <div class="block block-strong inset sp-budget-card">
+            <BudgetMeter Progress="p" />
+            @if (p.Complete && p.Phase == BudgetPhase.Active && p.Left > 0 && daysLeft > 0)
+            {
+                <p class="sp-chart-card__note sp-amount">About @SpendingInsights.Money(decimal.Round(p.Left / daysLeft, SpendingMoney.Precision(c)), c) a day for the @daysLeft @(daysLeft == 1 ? "day" : "days") left</p>
+            }
+        </div>
+
+        <div class="list list-strong inset list-dividers">
+            <ul>
+                @Row("Counts", Scope(budget))
+                @Row("Wallets", budget.WalletIds.Count == 0 ? $"All {c} wallets" : string.Join(", ", budget.WalletIds.Select(id => State.FindWallet(id)?.Name ?? "Unavailable wallet")))
+                @Row("Categories", budget.CategoryIds.Count == 0 ? "All expense categories" : string.Join(", ", budget.CategoryIds.Select(id => State.FindCategory(id)?.Name ?? "Removed category")))
+                @if (budget.LabelIds.Count > 0)
+                {
+                    @Row("Labels", string.Join(", ", budget.LabelIds.Select(id => State.FindLabel(id)?.Name ?? "Removed label")) + " (any)")
+                }
+            </ul>
+        </div>
+
+        <div class="list list-strong inset list-dividers">
+            <ul>
+                <li>
+                    <button type="button" class="item-link item-content" disabled="@State.IsSaving" @onclick="() => RepeatAsync(budget)">
+                        <div class="item-media"><LucideIcon Name="calendar" Size="22" /></div>
+                        <div class="item-inner"><div class="item-title">Repeat for the next period<div class="item-footer">@NextLabel(budget)</div></div></div>
+                    </button>
+                </li>
+                <li>
+                    <button type="button" class="item-link item-content @(budget.Archived ? null : "sp-danger")" disabled="@State.IsSaving" @onclick="() => ArchiveAsync(budget, !budget.Archived)">
+                        <div class="item-media"><LucideIcon Name="@(budget.Archived ? "archive-restore" : "archive")" Size="22" /></div>
+                        <div class="item-inner"><div class="item-title">@(budget.Archived ? "Restore budget" : "Archive budget")</div></div>
+                    </button>
+                </li>
+            </ul>
+        </div>
+        @if (_error is not null)
+        {
+            <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+        }
+
+        <div class="block-title">What counted</div>
+        @if (!p.Complete)
+        {
+            <div class="block" role="status" aria-label="Loading entries">@for (var i = 0; i < 3; i++) { <span class="sp-skel sp-skel--row"></span> }</div>
+        }
+        else
+        {
+            <EntryList Entries="@p.Entries" Wallets="@State.Wallets" Now="@State.Now">
+                <EmptyContent>
+                    <EmptyState Title="Nothing counted yet" Body="@(p.Phase == BudgetPhase.Upcoming ? "This budget hasn't started." : "No matching expenses in this period.")" />
+                </EmptyContent>
+            </EntryList>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingRoute Route { get; set; } = default!;
+    [Parameter] public string? BackTo { get; set; }
+
+    private string? _error;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (State.FindBudget(Route.Id) is not { } budget) return;
+        var months = Budgets.Months(budget, State.CurrentMonth);
+        if (State.HasLoaded && !State.IsHistoryLoading && State.HistoryError is null && !State.HasMonths(months))
+            _ = State.EnsureMonthsAsync(months);
+    }
+
+    private static string Scope(SpendingBudget b) => "Expenses in " + b.Currency
+        + (b.WalletIds.Count + b.CategoryIds.Count + b.LabelIds.Count == 0 ? ", everything" : ", matching every rule below");
+
+    private static string NextLabel(SpendingBudget b)
+    {
+        var (from, to) = Budgets.NextPeriod(b);
+        return Budgets.Period(b with { From = from, To = to }) + ", same amount and rules";
+    }
+
+    private async Task RepeatAsync(SpendingBudget budget)
+    {
+        _error = null;
+        var (from, to) = Budgets.NextPeriod(budget);
+        var next = budget with { Id = Guid.NewGuid(), From = from, To = to, Archived = false };
+        try
+        {
+            await State.SaveCustomizationAsync(p => p with { Budgets = p.Budgets.Append(next).ToList() });
+            State.ShowToast("Budget repeated", $"{next.Name}, {Budgets.Period(next)}");
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task ArchiveAsync(SpendingBudget budget, bool archive)
+    {
+        _error = null;
+        try
+        {
+            await State.SaveCustomizationAsync(p => p with { Budgets = p.Budgets.Select(b => b.Id == budget.Id ? b with { Archived = archive } : b).ToList() });
+            State.ShowToast(archive ? "Budget archived" : "Budget restored", budget.Name);
+            if (archive) await State.BackAsync();
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private static RenderFragment Row(string label, string value) => __builder =>
+    {
+        <li class="item-content">
+            <div class="item-inner">
+                <div class="item-title sp-row-label">@label</div>
+                <div class="item-after sp-row-value">@value</div>
+            </div>
+        </li>
+    };
+}

@@ -1,0 +1,136 @@
+@inherits SpendingComponentBase
+
+@* Create or edit a category: name, colour, icon; archive or restore. Kind can't change once created. *@
+<Navbar Title="@(_isNew ? "New category" : "Edit category")" BackTo="@BackTo">
+    <Right>
+        <button type="button" class="link" disabled="@(State.IsSaving || State.Customization is null)" @onclick="SaveAsync">@(State.IsSaving ? "Saving…" : "Save")</button>
+    </Right>
+</Navbar>
+<div class="page-content">
+    <div class="block sp-entry-hero sp-entry-hero--compact">
+        <IconBadge Icon="@_icon" Color="@_color" Large="true" />
+        <p class="sp-entry-hero__title">@(string.IsNullOrWhiteSpace(_name) ? "Category name" : _name.Trim()), @(_kind == EntryKind.Income ? "an income category" : "an expense category")</p>
+    </div>
+    <div class="list list-strong inset">
+        <ul>
+            <li class="item-content item-input">
+                <div class="item-inner">
+                    <label class="item-title item-label" for="sp-category-name">Name</label>
+                    <div class="item-input-wrap">
+                        <input id="sp-category-name" type="text" maxlength="40" autocomplete="off" required disabled="@State.IsSaving"
+                               value="@_name" @oninput="e => { _name = e.Value?.ToString() ?? string.Empty; _error = null; }" />
+                    </div>
+                </div>
+            </li>
+        </ul>
+    </div>
+    <div class="block-title">Colour</div>
+    <div class="block sp-block-tight"><ColorPicker Value="@_color" ValueChanged="v => _color = v" Disabled="@State.IsSaving" /></div>
+    <div class="block-title">Icon</div>
+    <div class="block sp-block-tight"><IconPicker Value="@_icon" ValueChanged="v => _icon = v" Icons="Looks.CategoryIcons" Color="@_color" Disabled="@State.IsSaving" /></div>
+
+    @if (_error is not null)
+    {
+        <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+    }
+
+    @if (!_isNew && State.FindCategory(Route.Id) is { } existing)
+    {
+        <div class="list list-strong inset list-dividers">
+            <ul>
+                <li>
+                    <button type="button" class="item-link item-content @(existing.Archived ? null : "sp-danger")" disabled="@State.IsSaving" @onclick="() => ArchiveAsync(!existing.Archived)">
+                        <div class="item-media"><LucideIcon Name="@(existing.Archived ? "archive-restore" : "archive")" Size="22" /></div>
+                        <div class="item-inner"><div class="item-title">@(existing.Archived ? "Restore category" : "Archive category")
+                            <div class="item-footer">@(existing.Archived ? "Offer it again for new entries" : "Past entries keep it; it's no longer offered for new ones")</div></div></div>
+                    </button>
+                </li>
+            </ul>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingRoute Route { get; set; } = default!;
+    [Parameter] public string? BackTo { get; set; }
+
+    private bool _isNew;
+    private EntryKind _kind;
+    private string _name = string.Empty;
+    private string _color = "#2a78d6";
+    private string _icon = "Ellipsis";
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _isNew = Route.Id == Guid.Empty;
+        _kind = Enum.TryParse<EntryKind>(Route.Name, out var kind) ? kind : EntryKind.Expense;
+        if (!_isNew && State.FindCategory(Route.Id) is { } c)
+        {
+            _kind = c.Kind == "Income" ? EntryKind.Income : EntryKind.Expense;
+            _name = c.Name;
+            _color = c.Color;
+            _icon = c.Icon;
+        }
+        else if (_kind == EntryKind.Income)
+        {
+            _color = "#008300";
+            _icon = "Coins";
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (State.IsSaving) return;
+        _error = null;
+        try
+        {
+            var name = CustomizationRules.Name(_name, "category");
+            var id = _isNew ? Guid.NewGuid() : Route.Id;
+            await State.SaveCustomizationAsync(p =>
+            {
+                var categories = p.Categories.ToList();
+                var index = categories.FindIndex(c => c.Id == id);
+                if (index >= 0)
+                    categories[index] = categories[index] with { Name = name, Color = _color, Icon = _icon };
+                else
+                    categories.Add(new SpendingCategory
+                    {
+                        Id = id, Name = name, Kind = _kind.ToString(), Color = _color, Icon = _icon,
+                        Order = categories.Where(c => c.Kind == _kind.ToString()).Select(c => c.Order + 1).DefaultIfEmpty(0).Max()
+                    });
+                return p with { Categories = categories };
+            });
+            State.ShowToast(_isNew ? "Category added" : "Category saved", name);
+            await State.BackAsync();
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task ArchiveAsync(bool archive)
+    {
+        _error = null;
+        var id = Route.Id;
+        if (archive && !await State.ConfirmAsync(new ConfirmRequest($"Archive “{_name.Trim()}”?",
+                "Past entries keep this category and it still shows in their months. It won't be offered for new entries; you can restore it any time.",
+                "Archive", "Cancel", Destructive: true)))
+            return;
+        try
+        {
+            await State.SaveCustomizationAsync(p => p with
+            {
+                Categories = p.Categories.Select(c => c.Id == id ? c with { Archived = archive } : c).ToList()
+            });
+            State.ShowToast(archive ? "Category archived" : "Category restored", _name.Trim());
+            await State.BackAsync();
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

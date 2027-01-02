@@ -1,0 +1,46 @@
+@inject SpendingState State
+@* Toggle chips for choosing labels. Archived labels already chosen stay visible so they can be removed. *@
+@{
+    var labels = State.LabelsList().Concat(Selected.Select(State.FindLabel).OfType<SpendingLabel>().Where(l => l.Archived)).ToList();
+}
+@if (labels.Count > 0)
+{
+    <div class="sp-chips sp-chips--wrap" role="group" aria-label="@Label">
+        @foreach (var label in labels)
+        {
+            var on = Selected.Contains(label.Id);
+            var id = label.Id;
+            <button type="button" aria-pressed="@(on ? "true" : "false")" class="chip @(on ? "sp-chip-on" : null)" disabled="@(Disabled || (!on && Full))"
+                    @onclick="() => Toggle(id)">
+                <i class="sp-key" style="background:@Charts.ColorOf(label.Color)" aria-hidden="true"></i>@label.Name
+                @if (label.Archived) { <span class="sp-chip__dim">archived</span> }
+            </button>
+        }
+    </div>
+    @if (Full)
+    {
+        <p class="sp-form-hint" role="status">That's the most labels allowed here (@Max). Remove one to choose another.</p>
+    }
+}
+else if (ShowEmpty)
+{
+    <p class="sp-form-hint">No labels yet. Create them in You → Labels.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Guid> Selected { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<Guid>> SelectedChanged { get; set; }
+    [Parameter] public string Label { get; set; } = "Labels";
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool ShowEmpty { get; set; }
+    /// <summary>Most labels that can be chosen (an entry takes at most <see cref="CustomizationRules.MaxLabelsPerEntry"/>).</summary>
+    [Parameter] public int Max { get; set; } = CustomizationRules.MaxLabelsPerEntry;
+
+    private bool Full => Selected.Count >= Max;
+
+    private Task Toggle(Guid id)
+    {
+        if (Selected.Contains(id)) return SelectedChanged.InvokeAsync(Selected.Where(x => x != id).ToList());
+        return Full ? Task.CompletedTask : SelectedChanged.InvokeAsync(Selected.Append(id).ToList());
+    }
+}

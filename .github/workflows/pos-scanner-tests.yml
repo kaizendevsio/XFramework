@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: 10.x
+          dotnet-version: 11.x
       - name: Test scanner authorization and pairing
         run: dotnet test src/Tests/POS.Api.Tests/POS.Api.Tests.csproj -m:1 /nr:false --filter FullyQualifiedName~PosScanner
       - name: Test PostgreSQL register lookup and generated Bolt wrappers
@@ -45,6 +45,6 @@ jobs:
       - name: Build Portal browser tests
         run: dotnet build src/Tests/Portal.E2ETests/Portal.E2ETests.csproj -m:1 /nr:false
       - name: Install Chromium
-        run: pwsh src/Tests/Portal.E2ETests/bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
+        run: pwsh src/Tests/Portal.E2ETests/bin/Debug/net11.0/playwright.ps1 install --with-deps chromium
       - name: Test isolated scanner, labels, reports and picker integration
         run: dotnet test src/Tests/Portal.E2ETests/Portal.E2ETests.csproj --no-build -m:1 /nr:false --filter 'FullyQualifiedName~PosScanner|FullyQualifiedName~CashierMobileScanner|FullyQualifiedName~ProductLabelsE2ETests|FullyQualifiedName~FinancialReportsE2ETests|FullyQualifiedName~PortalAuthServiceTests|FullyQualifiedName~PortalLoginSitesTests|FullyQualifiedName~PortalAuthenticationTicketStoreTests|FullyQualifiedName~PortalSessionRevocationContractTests|FullyQualifiedName~PosSaleDetailLoadingTests|FullyQualifiedName~PortalForwardedSchemeSecurityTests|FullyQualifiedName~EntityPickerClickOutside|FullyQualifiedName~PopoverClickOutsideLifetime'

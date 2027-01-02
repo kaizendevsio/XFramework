@@ -1,0 +1,231 @@
+@inherits SpendingComponentBase
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@{
+    var filtered = Filtered;
+}
+<Navbar Title="Activity" Large="true">
+    <Right>
+        @if (filtered.Count > 0)
+        {
+            <button type="button" class="link icon-only" disabled="@_exporting"
+                    aria-label="@($"Export these {filtered.Count} entries as CSV")" title="Export CSV" @onclick="ExportAsync">
+                <i class="icon" aria-hidden="true"><LucideIcon Name="download" Size="22" /></i>
+            </button>
+        }
+    </Right>
+</Navbar>
+<div class="page-content">
+    <div class="sp-monthnav" role="group" aria-label="Reporting month">
+        <button type="button" class="sp-monthnav__btn" aria-label="Previous month" disabled="@State.IsLoading" @onclick="State.ShowPreviousMonthAsync">
+            <LucideIcon Name="chevron-left" Size="20" StrokeWidth="2.25" />
+        </button>
+        <span class="sp-monthnav__label" aria-live="polite">
+            <span class="sp-monthnav__name" @key="State.Month">@SpendingInsights.MonthLabel(State.Month)</span>
+            <span class="sp-monthnav__hint">UTC month</span>
+        </span>
+        <button type="button" class="sp-monthnav__btn" aria-label="Next month" disabled="@(State.IsLoading || State.IsCurrentMonth)" @onclick="State.ShowNextMonthAsync">
+            <LucideIcon Name="chevron-right" Size="20" StrokeWidth="2.25" />
+        </button>
+    </div>
+
+    <form class="searchbar sp-searchbar" role="search" @onsubmit:preventDefault="true" @onsubmit="() => { }">
+        <div class="searchbar-inner">
+            <div class="searchbar-input-wrap">
+                <input type="search" aria-label="Search activity" placeholder="Search notes, categories, labels, wallets" enterkeyhint="search" autocomplete="off"
+                       class="@(_search.Length > 0 ? "input-with-value" : null)" value="@_search" @oninput="e => _search = e.Value?.ToString() ?? string.Empty" />
+                <i class="searchbar-icon" aria-hidden="true"></i>
+                @if (_search.Length > 0)
+                {
+                    <button type="button" class="input-clear-button" aria-label="Clear search" @onclick="() => _search = string.Empty"></button>
+                }
+            </div>
+        </div>
+    </form>
+
+    @* Filters stay folded behind one control; what is active is always shown as removable chips. *@
+    <div class="sp-filter-bar">
+        <button type="button" class="chip sp-filter-toggle @(_filtersOpen ? "sp-chip-on" : null)" aria-expanded="@(_filtersOpen ? "true" : "false")"
+                aria-controls="sp-activity-filters" @onclick="() => _filtersOpen = !_filtersOpen">
+            <LucideIcon Name="sliders-horizontal" Size="16" />Filters@(ActiveFilterCount > 0 ? $" ({ActiveFilterCount})" : null)
+        </button>
+        @if (_kind != All)
+        {
+            <button type="button" class="chip sp-chip-on" aria-label="@($"Remove filter: {KindText(_kind)}")" @onclick="() => _kind = All">
+                @KindText(_kind)<LucideIcon Name="x" Size="14" StrokeWidth="2.5" />
+            </button>
+        }
+        @foreach (var id in _labels.ToList())
+        {
+            var label = State.FindLabel(id);
+            <button type="button" class="chip sp-chip-on" aria-label="@($"Remove filter: {label?.Name ?? "label"}")" @onclick="() => _labels.Remove(id)">
+                <i class="sp-key" style="background:@Charts.ColorOf(label?.Color)" aria-hidden="true"></i>@(label?.Name ?? "Removed label")<LucideIcon Name="x" Size="14" StrokeWidth="2.5" />
+            </button>
+        }
+    </div>
+    @if (_filtersOpen)
+    {
+        <div id="sp-activity-filters" class="block sp-block-tight sp-filter-panel">
+            <Segmented TValue="string" Label="Type" Options="Kinds" @bind-Value="_kind" />
+            @if (FilterLabels is { Count: > 0 } labels)
+            {
+                <div class="sp-chips sp-chips--wrap" role="group" aria-label="Labels (any of)">
+                    @foreach (var label in labels)
+                    {
+                        var on = _labels.Contains(label.Id);
+                        var id = label.Id;
+                        <button type="button" aria-pressed="@(on ? "true" : "false")" class="chip @(on ? "sp-chip-on" : null)" @onclick="() => ToggleLabel(id)">
+                            <i class="sp-key" style="background:@Charts.ColorOf(label.Color)" aria-hidden="true"></i>@label.Name
+                            @if (label.Archived) { <span class="sp-chip__dim">archived</span> }
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    }
+
+    @* Totals for what is listed, per currency (never added across currencies). Transfers are neither in nor out. *@
+    @{ var shownCurrencies = filtered.Select(x => x.Currency).Distinct().Order(StringComparer.Ordinal).ToList(); }
+    @if (shownCurrencies.Count > 0)
+    {
+        <div class="block sp-totals" aria-live="polite">
+            @if (ActiveFilterCount > 0 || _search.Trim().Length > 0)
+            {
+                <p class="sp-totals__caption">Showing @filtered.Count of @State.VisibleActivity.Count entries</p>
+            }
+            <div class="sp-totals__grid" role="table" aria-label="Money in and out for the entries listed">
+                @foreach (var cur in shownCurrencies)
+                {
+                    var list = filtered.Where(x => x.Currency == cur).ToList();
+                    <div role="row">
+                        <span role="rowheader" class="sp-totals__cur">@cur</span>
+                        <span role="cell" class="sp-amount sp-text-income">In <strong>@SpendingInsights.Money(list.Where(x => x.Kind == EntryKind.Income).Sum(x => x.Amount), cur)</strong></span>
+                        <span role="cell" class="sp-amount">Out <strong>@SpendingInsights.Money(list.Where(x => x.Kind == EntryKind.Expense).Sum(x => x.Amount), cur)</strong></span>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    @if (State.IsLoading && !State.HasLoaded)
+    {
+        <div class="block" role="status" aria-label="Loading activity">
+            @for (var i = 0; i < 5; i++) { <span class="sp-skel sp-skel--row"></span> }
+        </div>
+    }
+    else
+    {
+        <EntryList Entries="@filtered.Take(_limit).ToList()" Wallets="@State.Wallets" Now="@State.Now">
+            <EmptyContent>
+                @if (State.VisibleActivity.Count > 0)
+                {
+                    <EmptyState Icon="search" Title="No matches" Body="Try a different word, type or label."
+                                ActionText="Clear filters" OnAction="() => { _search = string.Empty; _kind = All; _labels.Clear(); }" />
+                }
+                else if (State.IsCurrentMonth)
+                {
+                    <EmptyState Title="@($"Nothing in {SpendingInsights.MonthLabel(State.Month)} yet")" Body="Entries you record this month land here."
+                                ActionText="Add an entry" OnAction="() => State.OpenEntryDialog(EntryKind.Expense)" />
+                }
+                else
+                {
+                    <EmptyState Icon="calendar-days" Title="@($"Nothing in {SpendingInsights.MonthLabel(State.Month)}")" Body="Pick another month, or go back to this one."
+                                ActionText="This month" OnAction="State.ShowCurrentMonthAsync" />
+                }
+            </EmptyContent>
+        </EntryList>
+        @if (filtered.Count > _limit)
+        {
+            <div class="block"><button type="button" class="button button-tonal button-round" @onclick="() => _limit += 50">Show more</button></div>
+        }
+    }
+</div>
+
+@code {
+    private const string All = "all";
+    private static readonly IReadOnlyList<(string Value, string Text)> Kinds =
+        [(All, "All"), (nameof(EntryKind.Expense), "Expenses"), (nameof(EntryKind.Income), "Income"), (nameof(EntryKind.Transfer), "Transfers")];
+    private string _search = string.Empty;
+    private string _kind = All;
+    private int _limit = 60;
+    private bool _exporting;
+    private bool _filtersOpen;
+
+    private int ActiveFilterCount => (_kind != All ? 1 : 0) + _labels.Count;
+
+    private static string KindText(string kind) => Kinds.FirstOrDefault(k => k.Value == kind).Text ?? kind;
+    private readonly List<Guid> _labels = [];
+
+    /// <summary>Active labels, plus archived ones still used by entries in this month.</summary>
+    private IReadOnlyList<SpendingLabel> FilterLabels
+    {
+        get
+        {
+            var used = State.VisibleActivity.SelectMany(x => x.LabelIds).ToHashSet();
+            return (State.Customization?.Labels ?? []).Where(l => !l.Archived || used.Contains(l.Id) || _labels.Contains(l.Id))
+                .OrderBy(l => l.Archived).ThenBy(l => l.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+    }
+
+    private void ToggleLabel(Guid id)
+    {
+        if (!_labels.Remove(id)) _labels.Add(id);
+    }
+    private IJSObjectReference? _module;
+
+    /// <summary>Exports exactly what the list shows: this UTC month, the type and label filters, and the search.</summary>
+    private async Task ExportAsync()
+    {
+        if (_exporting) return;
+        _exporting = true;
+        try
+        {
+            var csv = CsvExport.Build(Filtered, id => State.FindWallet(id)?.Name ?? "Wallet", id => State.FindLabel(id)?.Name ?? "Removed label");
+            var name = $"spending-{State.Month:yyyy-MM}-utc{(_kind == All ? null : "-" + _kind.ToLowerInvariant())}{(_labels.Count > 0 ? "-labels" : null)}{(_search.Trim().Length > 0 ? "-search" : null)}.csv";
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/XFramework.Spending.Shared/spending.js");
+            if (await _module.InvokeAsync<bool>("downloadText", name, csv, "text/csv;charset=utf-8"))
+                State.ShowToast("CSV exported", $"{Filtered.Count} entries in {name}");
+            else
+                State.ShowToast("Couldn't export", "This device can't save files from the app yet.");
+        }
+        catch (JSException)
+        {
+            State.ShowToast("Couldn't export", "This device can't save files from the app yet.");
+        }
+        finally
+        {
+            _exporting = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Dispose();
+        try { if (_module is not null) await _module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private IReadOnlyList<SpendingEntry> Filtered
+    {
+        get
+        {
+            IEnumerable<SpendingEntry> query = State.VisibleActivity;
+            if (_kind != All && Enum.TryParse<EntryKind>(_kind, out var kind)) query = query.Where(x => x.Kind == kind);
+            if (_labels.Count > 0) query = query.Where(x => x.LabelIds.Any(_labels.Contains));
+            var term = _search.Trim();
+            if (term.Length > 0)
+            {
+                query = query.Where(x =>
+                    x.Note.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    x.Category.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    x.LabelIds.Any(id => (State.FindLabel(id)?.Name ?? string.Empty).Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                    (State.FindWallet(x.WalletId)?.Name ?? string.Empty).Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    x.Currency.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    SpendingInsights.Money(x.Amount, x.Currency).Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    x.Amount.ToString(CultureInfo.InvariantCulture).Contains(term, StringComparison.Ordinal));
+            }
+            return query.ToList();
+        }
+    }
+}

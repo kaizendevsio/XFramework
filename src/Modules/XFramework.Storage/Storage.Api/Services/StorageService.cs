@@ -799,6 +799,14 @@ public sealed partial class StorageService(
         if (file is null)
             return Result<StorageFileResponse>.NotFound("Storage file not found");
 
+        if (file.UploadPurpose == StorageUploadPurposes.SpendingReceipt)
+            return Result<StorageFileResponse>.Forbidden("Receipt photos must be claimed through Wallets");
+
+        return await ClaimFileCoreAsync(file, ct);
+    }
+
+    private async Task<Result<StorageFileResponse>> ClaimFileCoreAsync(StorageFile file, CancellationToken ct)
+    {
         if (file.Status != StorageFileStatus.Available || file.ObjectDeletedAt is not null)
             return Result<StorageFileResponse>.Conflict("Storage file is not available to claim");
 
@@ -903,7 +911,7 @@ public sealed partial class StorageService(
         CancellationToken ct = default) => GetDownloadUrlCoreAsync(request, false, ct);
 
     private async Task<Result<StorageDownloadUrlResponse>> GetDownloadUrlCoreAsync(
-        GetStorageDownloadUrlRequest request, bool authorizedChatDownload, CancellationToken ct)
+        GetStorageDownloadUrlRequest request, bool authorizedOwnerDownload, CancellationToken ct)
     {
         var tenantResult = await ResolveTenantIdAsync(request.Metadata, ct);
         if (!tenantResult.IsSuccess)
@@ -919,8 +927,11 @@ public sealed partial class StorageService(
         if (file is null)
             return Result<StorageDownloadUrlResponse>.NotFound("Storage file not found");
 
-        if (file.UploadPurpose == StorageUploadPurposes.ChatAttachment && !authorizedChatDownload)
+        // Owner/purpose-bound files are only served through their owning module's checked path.
+        if (file.UploadPurpose == StorageUploadPurposes.ChatAttachment && !authorizedOwnerDownload)
             return Result<StorageDownloadUrlResponse>.Forbidden("Chat attachments must be downloaded through Communications");
+        if (file.UploadPurpose == StorageUploadPurposes.SpendingReceipt && !authorizedOwnerDownload)
+            return Result<StorageDownloadUrlResponse>.Forbidden("Receipt photos must be opened through Wallets");
 
         var availability = ValidateAvailableFile(file);
         if (!availability.IsSuccess)
@@ -1026,6 +1037,9 @@ public sealed partial class StorageService(
         if (file is null)
             return Result.NotFound("Storage file not found");
 
+        if (file.UploadPurpose == StorageUploadPurposes.SpendingReceipt)
+            return Result.Forbidden("Receipt photos must be removed through Wallets");
+
         var now = DateTime.UtcNow;
         file.Status = StorageFileStatus.Deleted;
         file.RetentionUntil = request.RetentionUntil ?? now.AddDays(Math.Max(1, storageOptions.RetentionDays));
@@ -1054,6 +1068,9 @@ public sealed partial class StorageService(
 
         if (file is null)
             return Result<StorageFileResponse>.NotFound("Storage file not found");
+
+        if (file.UploadPurpose == StorageUploadPurposes.SpendingReceipt)
+            return Result<StorageFileResponse>.Forbidden("Receipt photos cannot be restored through Storage");
 
         if (file.Status == StorageFileStatus.Deleting)
             return Result<StorageFileResponse>.Conflict("Storage file deletion is already in progress");

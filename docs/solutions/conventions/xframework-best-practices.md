@@ -15,7 +15,7 @@ tags: [vsa, standards, conventions, endpoints, services, testing]
 
 > **Version:** 2.0
 > **Last Updated:** 2026-05-21
-> **Target:** .NET 10 / C# 14
+> **Target:** .NET 11 / C# 15
 > **Architecture:** Feature-Centric Vertical Slice Architecture (VSA)
 > **Purpose:** Canonical reference for all code written in the XFramework codebase. Every new feature, refactor, and code review should be evaluated against this document.
 
@@ -25,7 +25,7 @@ tags: [vsa, standards, conventions, endpoints, services, testing]
 
 1. [Architecture: Vertical Slice Architecture](#1-architecture-vertical-slice-architecture)
 2. [Project & File Structure](#2-project--file-structure)
-3. [C# 14 & .NET 10 Idioms](#3-c-14--net-10-idioms)
+3. [C# and .NET Idioms](#3-c-and-net-idioms)
 4. [Endpoint Design (Minimal API)](#4-endpoint-design-minimal-api)
 5. [Service Layer](#5-service-layer)
 6. [Result Pattern](#6-result-pattern)
@@ -120,7 +120,7 @@ Organize code by **feature**, not by **technical layer**. Each feature is a self
 
 ---
 
-## 3. C# 14 & .NET 10 Idioms
+## 3. C# and .NET Idioms
 
 ### 3.1 Use Modern Language Features
 
@@ -184,13 +184,13 @@ global using FluentValidation;
 | Result types | `record` (immutable, pattern-match friendly) |
 | Services | `class` with primary constructor |
 
-### 3.3 .NET 10 Specific
+### 3.3 Runtime and package versions
 
 - **Know the current cache implementation** - XFramework currently uses the custom `HybridCacheService` for L1 memory + optional L2 Redis caching. .NET 10 also ships `Microsoft.Extensions.Caching.Hybrid.HybridCache`; evaluate it before future refactors, but do not document it as already adopted.
 - **Use built-in OpenAPI** — .NET 10 supports `Microsoft.AspNetCore.OpenApi` natively. Consider replacing Swashbuckle with the built-in OpenAPI document generation.
 - **Use `TypedResults`** consistently — .NET 10 Minimal APIs have full `TypedResults` support with improved OpenAPI metadata inference.
 - **EF Core 10** — Leverage compiled queries for hot paths, improved `ExecuteUpdateAsync` / `ExecuteDeleteAsync` for bulk operations, and improved LINQ translation.
-- **Update NuGet packages to 10.x** — All `Microsoft.AspNetCore.*` and `Microsoft.EntityFrameworkCore.*` packages should match the target framework version (10.0.x).
+- **Align runtime packages with .NET 11** — ASP.NET Core and Microsoft.Extensions use 11.0.x. Keep EF Core and its health check/design-time packages on 10.0.x with stable Npgsql EF Core 10 until its stable EF Core 11 provider is available. The Roslyn source generator targets netstandard2.0 for compiler-host compatibility. Package versions are centralized in `Directory.Packages.props`.
 
 ---
 

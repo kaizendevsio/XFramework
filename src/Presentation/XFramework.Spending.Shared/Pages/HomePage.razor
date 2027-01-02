@@ -1,0 +1,218 @@
+@inherits SpendingComponentBase
+
+@{
+    var currency = State.SelectedCurrency ?? State.Currencies.FirstOrDefault();
+}
+<Navbar Title="Home" Large="true">
+    <Right>
+        @if (State.Preferences.HideAmounts)
+        {
+            <button type="button" class="link icon-only" aria-pressed="@(State.AmountsHidden ? "false" : "true")"
+                    aria-label="@(State.AmountsHidden ? "Show amounts for now" : "Hide amounts again")" @onclick="State.ToggleAmountsRevealed">
+                <i class="icon" aria-hidden="true"><LucideIcon Name="@(State.AmountsHidden ? "eye" : "eye-off")" Size="22" /></i>
+            </button>
+        }
+        <button type="button" class="link icon-only" aria-label="Your profile and settings" @onclick="() => State.NavigateAsync(SpendingView.Settings)">
+            <span class="sp-avatar" aria-hidden="true">@Initials</span>
+        </button>
+    </Right>
+</Navbar>
+<div class="page-content">
+    <div class="block sp-block-tight">
+        <div class="sp-balance">
+            @if (!State.HasLoaded && State.IsLoading)
+            {
+                <div role="status" aria-label="Loading your balance">
+                    <span class="sp-skel sp-skel--label"></span>
+                    <span class="sp-skel sp-skel--balance"></span>
+                    <span class="sp-skel sp-skel--card"></span>
+                </div>
+            }
+            else if (currency is null)
+            {
+                <p class="sp-balance__label">Total balance</p>
+                <p class="sp-balance__value sp-amount">@SpendingInsights.Money(0, "USD")</p>
+                <p class="sp-balance__meta">No wallets yet</p>
+            }
+            else
+            {
+                var s = SpendingInsights.Summary(State, currency);
+                var (whole, fraction) = SpendingInsights.SplitAmount(s.Balance, currency);
+                var count = State.OverviewWallets.Count(x => x.Currency == currency);
+                var leftOut = State.LeftOutOfOverview;
+                var kept = s.Income - s.Expenses;
+                @if (State.Currencies.Count > 1)
+                {
+                    @* Multi-currency: a small menu, never a sum across currencies. *@
+                    <label class="sp-balance__label sp-currency-pick">
+                        <span>Total balance in</span>
+                        <select aria-label="Currency shown on Home" value="@currency" @onchange="e => State.SelectCurrency(e.Value?.ToString() ?? currency)">
+                            @foreach (var c in State.Currencies) { <option value="@c">@c</option> }
+                        </select>
+                        <LucideIcon Name="chevron-down" Size="14" StrokeWidth="2.5" />
+                    </label>
+                }
+                else
+                {
+                    <p class="sp-balance__label">Total balance in @currency</p>
+                }
+                @* Keyed on the amount so a new balance re-mounts and plays its settle-in animation. *@
+                <p class="sp-balance__value sp-amount sp-value-change" @key="(currency, s.Balance)">@whole<span class="sp-balance__cents">@fraction</span></p>
+                <p class="sp-balance__meta">Across @count @currency @(count == 1 ? "wallet" : "wallets")@(leftOut > 0 ? $"; {leftOut} not counted on Home" : null)</p>
+
+                <button type="button" class="sp-month-card" @onclick="() => State.NavigateAsync(SpendingView.Activity)">
+                    <span class="sp-month-card__top">
+                        <span>@SpendingInsights.MonthLabel(State.Month) (UTC)</span>
+                        <span>@(s.Income > 0 ? $"{SpendingInsights.Percent((double)(s.Expenses / s.Income))} of income spent" : null)</span>
+                    </span>
+                    <MonthRibbon Currency="@currency" Income="@s.Income" Spent="@s.Expenses" Categories="@SpendingInsights.SpendingByCategory(State.OverviewActivity, currency)" />
+                    <span class="sp-month-card__mid">
+                        <span class="sp-amount">Spent <strong>@SpendingInsights.Money(s.Expenses, currency)</strong></span>
+                        <span class="sp-amount">@(kept < 0 ? "Over by" : "Kept") <strong class="@(kept < 0 ? "is-over" : "is-kept")">@SpendingInsights.Money(Math.Abs(kept), currency)</strong></span>
+                    </span>
+                </button>
+            }
+        </div>
+    </div>
+
+    @if (!State.IsCurrentMonth)
+    {
+        <div class="list list-strong inset">
+            <ul>
+                <li>
+                    <button type="button" class="item-link item-content" @onclick="State.ShowCurrentMonthAsync">
+                        <div class="item-media"><LucideIcon Name="calendar-days" Size="22" /></div>
+                        <div class="item-inner"><div class="item-title">Showing @SpendingInsights.MonthLabel(State.Month)<div class="item-footer">Back to this month</div></div></div>
+                    </button>
+                </li>
+            </ul>
+        </div>
+    }
+
+    @if (State.HasLoaded && State.Wallets.Count == 0)
+    {
+        <EmptyState Icon="piggy-bank" Title="Start with your first wallet"
+                    Body="A wallet is one pocket of money in one currency: everyday, savings, or cash."
+                    ActionText="Create a wallet" OnAction="State.OpenCreateWalletDialog" />
+    }
+    else if (State.HasLoaded && currency is not null)
+    {
+        var donutKind = _donutKind;
+        var incomeView = donutKind == EntryKind.Income;
+        var categories = SpendingInsights.SpendingByCategory(State.OverviewActivity, currency, donutKind);
+        var slices = Charts.CategorySlices(categories, Charts.CategoryColors(State, donutKind), Charts.IsCatchAll(State));
+        var budgets = (State.Customization?.Budgets ?? []).Where(b => !b.Archived && b.Currency == currency)
+            .Select(b => Budgets.Progress(State, b)).Where(p => p.Phase == BudgetPhase.Active).OrderByDescending(p => p.Used).ToList();
+
+        @if (budgets.Count > 0)
+        {
+            <div class="block-title block-title-medium sp-block-title">
+                <span>Budgets</span>
+                <button type="button" class="link" @onclick="State.OpenBudgetsAsync">See all</button>
+            </div>
+            <div class="list list-strong inset list-dividers media-list">
+                <ul>
+                    @foreach (var p in budgets.Take(3))
+                    {
+                        var budget = p.Budget;
+                        <li @key="budget.Id">
+                            <button type="button" class="item-link item-content" @onclick="() => State.OpenBudgetAsync(budget)">
+                                <div class="item-inner">
+                                    <div class="item-title-row">
+                                        <div class="item-title sp-budget-title">@budget.Name</div>
+                                        <div class="item-after sp-amount">@SpendingInsights.Money(p.Spent, currency)</div>
+                                    </div>
+                                    <div class="sp-budget-row"><BudgetMeter Progress="p" /></div>
+                                </div>
+                            </button>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
+
+        <div class="block-title block-title-medium sp-block-title">
+            <span>@(incomeView ? "Where it came from" : "Where it went")</span>
+            <button type="button" class="link" @onclick="State.OpenTrendsAsync">Trends</button>
+        </div>
+        <div class="block sp-block-tight">
+            <Segmented TValue="EntryKind" Label="Show categories for" Options="DonutKinds" Value="donutKind" ValueChanged="k => _donutKind = k" />
+        </div>
+        @if (categories.Count == 0)
+        {
+            <EmptyState Title="@(incomeView ? "No income yet this month" : "No spending yet this month")"
+                        Body="@($"{(incomeView ? "Income" : "Expenses")} you record in {currency} are grouped here by category.")"
+                        ActionText="@(incomeView ? "Add income" : "Add an expense")" OnAction="() => State.OpenEntryDialog(donutKind)" />
+        }
+        else
+        {
+            <div class="block block-strong inset sp-chart-card">
+                <DonutChart @key="donutKind" Slices="@slices" Currency="@currency" Caption="@($"{(incomeView ? "Received" : "Spent")} in {currency}")"
+                            Subtitle="@($"{SpendingInsights.MonthLabel(State.Month)} (UTC)")"
+                            OnOpen="key => categories.FirstOrDefault(c => c.Key == key) is { } share ? State.OpenCategoryAsync(share, currency, donutKind) : Task.CompletedTask" />
+            </div>
+            @* The legend and the table view in one: every category with its colour, amount and share. *@
+            <div class="list list-strong inset list-dividers media-list sp-legend">
+                <ul>
+                    @foreach (var c in categories)
+                    {
+                        <li @key="c.Key">
+                            <button type="button" class="item-link item-content" @onclick="() => State.OpenCategoryAsync(c, currency, donutKind)">
+                                <div class="item-media"><CategoryBadge Category="@c.Category" CategoryId="@c.CategoryId" Kind="@donutKind" /></div>
+                                <div class="item-inner">
+                                    <div class="item-title-row">
+                                        <div class="item-title">@c.Category</div>
+                                        <div class="item-after sp-amount">@SpendingInsights.Money(c.Amount, currency)</div>
+                                    </div>
+                                    <div class="item-subtitle">
+                                        <i class="sp-key" style="background:@Charts.LegendColor(slices, c.Key)" aria-hidden="true"></i>@SpendingInsights.Percent(c.Share) of @(incomeView ? "income" : "spending"), @c.Count @(c.Count == 1 ? "entry" : "entries")@(c.CategoryId is { } cid && State.FindCategory(cid)?.Archived == true ? ", archived" : null)
+                                    </div>
+                                </div>
+                            </button>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
+        <div class="block-title block-title-medium sp-block-title">
+            <span>Recent</span>
+            <button type="button" class="link" @onclick="() => State.NavigateAsync(SpendingView.Activity)">See all</button>
+        </div>
+        <EntryList Entries="@State.VisibleActivity.Take(6).ToList()" Wallets="@State.Wallets" Now="@State.Now">
+            <EmptyContent>
+                <EmptyState Title="Nothing recorded yet" Body="Tap + to add your first entry." ActionText="Add an entry"
+                            OnAction="() => State.OpenEntryDialog(EntryKind.Expense)" />
+            </EmptyContent>
+        </EntryList>
+    }
+</div>
+
+@code {
+    private static readonly IReadOnlyList<(EntryKind Value, string Text)> DonutKinds = [(EntryKind.Expense, "Spending"), (EntryKind.Income, "Income")];
+    private EntryKind _donutKind = EntryKind.Expense;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        // Budgets on Home can span earlier months; load those so their totals are complete.
+        var months = (State.Customization?.Budgets ?? []).Where(b => !b.Archived && b.From <= State.Now.UtcDateTime && b.To > State.Now.UtcDateTime)
+            .SelectMany(b => Budgets.Months(b, State.CurrentMonth)).Distinct().ToList();
+        if (months.Count > 0 && State.HasLoaded && !State.IsHistoryLoading && State.HistoryError is null && !State.HasMonths(months))
+            _ = State.EnsureMonthsAsync(months);
+    }
+
+    private string Initials
+    {
+        get
+        {
+            var parts = State.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length switch
+            {
+                0 => "?",
+                1 => parts[0][..1].ToUpperInvariant(),
+                _ => (parts[0][..1] + parts[^1][..1]).ToUpperInvariant()
+            };
+        }
+    }
+
+
+}

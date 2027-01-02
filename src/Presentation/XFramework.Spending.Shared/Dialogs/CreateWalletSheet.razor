@@ -1,0 +1,111 @@
+@inherits SpendingComponentBase
+
+<BottomSheet Open="@State.CreateWalletDialogOpen" Title="New wallet" Busy="@_saving" OnClose="Close">
+    @if (State.AvailableWalletOptions.Count == 0)
+    {
+        <EmptyState Icon="wallet" Title="No more wallet types to add"
+                    Body="@(State.WalletOptions.Count == 0 ? "Your workspace has no wallet types enabled yet. Ask your administrator to enable one." : "You already have a wallet of every available type.")" />
+    }
+    else
+    {
+        <p class="sp-sheet__lead">Each type has one currency. New wallets start at zero.</p>
+        @* Framework7 radio list: a checkmark on iOS, a radio button on Material. *@
+        <div class="list list-strong inset list-dividers sp-radio-list">
+            <ul role="radiogroup" aria-label="Wallet type">
+                @foreach (var option in State.AvailableWalletOptions.OrderBy(x => x.Currency, StringComparer.Ordinal).ThenBy(x => x.Name, StringComparer.Ordinal))
+                {
+                    var on = _typeId == option.Id;
+                    <li>
+                        <label class="item-radio item-radio-icon-end item-content">
+                            <input type="radio" name="sp-wallet-type" value="@option.Id" checked="@on" disabled="@_saving"
+                                   @onchange="() => { _typeId = option.Id; _error = null; }" />
+                            <i class="icon icon-radio"></i>
+                            <div class="item-media"><span class="sp-rule-icon"><LucideIcon Name="@SpendingInsights.WalletIcon(option.Name)" Size="20" /></span></div>
+                            <div class="item-inner">
+                                <div class="item-title">@option.Name<div class="item-footer">@option.Currency</div></div>
+                            </div>
+                        </label>
+                    </li>
+                }
+            </ul>
+        </div>
+        <div class="sp-sheet__footer">
+            @if (_error is not null)
+            {
+                <p class="sp-inline-error" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+            }
+            <button type="button" class="button button-fill button-large button-round" disabled="@(_typeId is null || _saving)" @onclick="SaveAsync">
+                @if (_done)
+                {
+                    <span class="sp-done" aria-label="Created"><LucideIcon Name="check" Size="20" StrokeWidth="2.5" /></span>
+                }
+                else
+                {
+                    <span>@(_saving ? "Creating…" : "Create wallet")</span>
+                }
+            </button>
+        </div>
+    }
+</BottomSheet>
+
+@code {
+    private bool _wasOpen;
+    private Guid? _typeId;
+    private string? _error;
+    private bool _saving;
+    private bool _done;
+
+    protected override void OnParametersSet() => SyncOpenState();
+
+    protected override bool ShouldRender()
+    {
+        SyncOpenState();
+        return true;
+    }
+
+    private void SyncOpenState()
+    {
+        if (State.CreateWalletDialogOpen && !_wasOpen)
+        {
+            _typeId = State.AvailableWalletOptions.Count == 1 ? State.AvailableWalletOptions[0].Id : State.AvailableWalletOptions.FirstOrDefault()?.Id;
+            _error = null;
+            _saving = _done = false;
+        }
+        _wasOpen = State.CreateWalletDialogOpen;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving) return;
+        if (_typeId is not { } typeId || State.AvailableWalletOptions.FirstOrDefault(x => x.Id == typeId) is not { } option)
+        {
+            _error = "Choose a wallet type.";
+            return;
+        }
+        _saving = true;
+        _error = null;
+        try
+        {
+            await State.CreateWalletAsync(typeId);
+        }
+        catch (Exception ex)
+        {
+            _error = SpendingState.Describe(ex);
+            _saving = false;
+            return;
+        }
+        _done = true;
+        StateHasChanged();
+        await Task.Delay(450);
+        _saving = false;
+        if (State.CreateWalletDialogOpen) State.CloseCreateWalletDialog();
+        State.Navigate(SpendingView.Wallets);
+        State.ShowToast("Wallet created", $"{option.Name} ({option.Currency}) starts at {SpendingInsights.Money(0, option.Currency)}");
+    }
+
+    private void Close()
+    {
+        if (_saving) return;
+        State.CloseCreateWalletDialog();
+    }
+}

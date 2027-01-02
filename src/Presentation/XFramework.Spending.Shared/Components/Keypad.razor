@@ -1,0 +1,27 @@
+@* On-screen number pad: one-handed amount entry with no OS keyboard and no iOS zoom. *@
+<div class="sp-keypad" role="group" aria-label="Amount keypad">
+    @foreach (var key in Keys)
+    {
+        var isPoint = key == AmountInput.Point;
+        <button type="button" class="sp-keypad__key @(isPoint && !AllowDecimal ? "is-hidden" : null)"
+                disabled="@(Disabled || (isPoint && !AllowDecimal))"
+                aria-label="@(key == AmountInput.Delete ? "Delete digit" : isPoint ? "Decimal point" : key)"
+                @onclick="() => OnKey.InvokeAsync(key)">
+            @if (key == AmountInput.Delete)
+            {
+                <LucideIcon Name="delete" Size="24" />
+            }
+            else
+            {
+                @key
+            }
+        </button>
+    }
+</div>
+
+@code {
+    private static readonly string[] Keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", AmountInput.Point, "0", AmountInput.Delete];
+    [Parameter] public bool AllowDecimal { get; set; } = true;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<string> OnKey { get; set; }
+}

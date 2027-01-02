@@ -1,0 +1,171 @@
+@inject SpendingState State
+@implements IDisposable
+
+@*
+    Framework7 sheet modal. Rises from the bottom (thumb zone); on iOS the app behind it scales back
+    (sheet-modal-push). Dismiss with the backdrop, the close button, Escape, or by dragging the handle down.
+    While Busy it cannot be dismissed. A closed sheet is inert and keeps playing its close transition
+    (modal-out) before it is hidden.
+*@
+<div class="sheet-backdrop @(Open ? "backdrop-in" : null)" @onclick="RequestClose" aria-hidden="true"></div>
+<div class="sheet-modal sp-sheet @StateClass @(Push ? "sheet-modal-push" : null) @(_dragging ? "not-animated" : null)"
+     role="dialog" aria-modal="true" aria-labelledby="@_titleId" inert="@(!Open)" style="@DragStyle"
+     @onkeydown="OnKeyDown" @onpointermove="DragMove" @onpointerup="DragEnd" @onpointercancel="DragEnd">
+    <div class="sheet-modal-inner">
+        <div class="sp-sheet__grab" @onpointerdown="DragStart" aria-hidden="true"><span></span></div>
+        <header class="sp-sheet__head @(Action is not null ? "sp-sheet__head--action" : null)" @onpointerdown="DragStart">
+            @if (Action is not null)
+            {
+                @* With a confirm action on the right (e.g. the entry sheet's check), Close moves to the left. *@
+                <button type="button" class="link icon-only sp-sheet__close sp-sheet__close--start" aria-label="Close" disabled="@Busy" @onclick="RequestClose" @ref="_close">
+                    <LucideIcon Name="x" Size="20" />
+                </button>
+            }
+            else
+            {
+                <span class="sp-sheet__side"></span>
+            }
+            @if (Header is not null)
+            {
+                <h2 id="@_titleId" class="sp-visually-hidden">@Title</h2>
+                @Header
+            }
+            else
+            {
+                <h2 id="@_titleId" class="sp-sheet__title">@Title</h2>
+            }
+            @if (Action is not null)
+            {
+                @Action
+            }
+            else
+            {
+                <button type="button" class="link icon-only sp-sheet__close" aria-label="Close" disabled="@Busy" @onclick="RequestClose" @ref="_close">
+                    <LucideIcon Name="x" Size="20" />
+                </button>
+            }
+        </header>
+        <div class="page-content sp-sheet__body">
+            @if (_hasOpened)
+            {
+                @ChildContent
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private static int _seq;
+    private readonly string _titleId = "sp-sheet-" + Interlocked.Increment(ref _seq);
+    private ElementReference _close;
+    private bool _hasOpened;
+    private bool _wasOpen;
+    private bool _closing;
+    private int _closeVersion;
+    private bool _focusPending;
+    private bool _dragging;
+    private double _startY;
+    private double _dragY;
+    private bool _skipRender;
+    private bool _disposed;
+
+    [Parameter, EditorRequired] public bool Open { get; set; }
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    /// <summary>Optional centred header content (e.g. a segmented control) in place of the visible title.</summary>
+    [Parameter] public RenderFragment? Header { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    /// <summary>Optional confirm control for the header's right side; Close then moves to the left.</summary>
+    [Parameter] public RenderFragment? Action { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    /// <summary>Key presses inside the sheet (after Escape handling), e.g. for keypad typing.</summary>
+    [Parameter] public EventCallback<KeyboardEventArgs> OnKey { get; set; }
+
+    private bool Push => State.Theme == SpendingTheme.Ios;
+
+    private string? StateClass => Open
+        ? Push ? "modal-in sheet-modal-push-in" : "modal-in"
+        : _closing ? Push ? "modal-out sheet-modal-push-closing" : "modal-out" : null;
+
+    private string? DragStyle => _dragY > 0
+        ? $"transform: translate3d(0, {_dragY.ToString("0", CultureInfo.InvariantCulture)}px, 0)"
+        : null;
+
+    protected override void OnParametersSet()
+    {
+        if (Open && !_wasOpen)
+        {
+            _hasOpened = true;
+            _focusPending = true;
+            _closing = false;
+            _dragY = 0;
+        }
+        else if (!Open && _wasOpen)
+        {
+            _closing = true;
+            _ = FinishClosingAsync(++_closeVersion);
+        }
+        _wasOpen = Open;
+    }
+
+    /// <summary>Keeps modal-out on for the theme's sheet transition (iOS 300ms, Material 400ms).</summary>
+    private async Task FinishClosingAsync(int version)
+    {
+        await Task.Delay(State.SheetCloseDuration);
+        if (_disposed || version != _closeVersion || Open) return;
+        _closing = false;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusPending) return;
+        _focusPending = false;
+        try { await _close.FocusAsync(preventScroll: true); } catch (Exception) { /* focus is best-effort */ }
+    }
+
+    private async Task RequestClose()
+    {
+        if (!Open || Busy) return;
+        await OnClose.InvokeAsync();
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") { await RequestClose(); return; }
+        await OnKey.InvokeAsync(e);
+    }
+
+    private void DragStart(PointerEventArgs e)
+    {
+        if (Busy || !Open) return;
+        _dragging = true;
+        _startY = e.ClientY;
+        _dragY = 0;
+    }
+
+    // Pointer moves over the sheet fire constantly; only re-render while a drag is in progress.
+    protected override bool ShouldRender()
+    {
+        if (!_skipRender) return true;
+        _skipRender = false;
+        return false;
+    }
+
+    private void DragMove(PointerEventArgs e)
+    {
+        if (!_dragging) { _skipRender = true; return; }
+        _dragY = Math.Max(0, e.ClientY - _startY);
+    }
+
+    private async Task DragEnd(PointerEventArgs e)
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        var far = _dragY > 110;
+        _dragY = 0;
+        if (far) await RequestClose();
+    }
+
+    public void Dispose() => _disposed = true;
+}

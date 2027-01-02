@@ -1,0 +1,42 @@
+@inject SpendingState State
+@*
+    Signature: one bar showing where the month's income went. A segment per spending category, then the
+    unspent remainder ("kept"). Scaled to the larger of income and spending, so overspending shows as no remainder.
+*@
+@{
+    var scale = Math.Max(Income, Spent);
+    var kept = Income - Spent;
+}
+@if (scale <= 0)
+{
+    <div class="sp-ribbon sp-ribbon--empty" aria-hidden="true"></div>
+}
+else
+{
+    <div class="sp-ribbon" role="img" aria-label="@Label(kept)">
+        @foreach (var item in Categories)
+        {
+            <span class="sp-ribbon__seg" style="flex-grow:@Grow(item.Amount, scale);background:@Charts.CategoryColors(State)(item)"></span>
+        }
+        @if (kept > 0)
+        {
+            <span class="sp-ribbon__seg sp-ribbon__seg--kept" style="flex-grow:@Grow(kept, scale)"></span>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Currency { get; set; } = string.Empty;
+    [Parameter] public decimal Income { get; set; }
+    [Parameter] public decimal Spent { get; set; }
+    [Parameter] public IReadOnlyList<CategoryShare> Categories { get; set; } = [];
+
+    private static string Grow(decimal part, decimal whole)
+        => (whole <= 0 ? 0 : part / whole * 1000m).ToString("0.##", CultureInfo.InvariantCulture);
+
+    private string Label(decimal kept) => Income <= 0
+        ? $"{SpendingInsights.Money(Spent, Currency)} spent with no income recorded."
+        : kept >= 0
+            ? $"{SpendingInsights.Percent((double)(Spent / Income))} of income spent across {Categories.Count} categories; {SpendingInsights.Money(kept, Currency)} kept."
+            : $"Spent {SpendingInsights.Money(-kept, Currency)} more than came in.";
+}

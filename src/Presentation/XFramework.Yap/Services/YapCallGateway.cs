@@ -380,7 +380,7 @@ public sealed partial class YapCallGateway : IBoltCallAuthorizer, IBoltGroupCall
     /// same device, and nothing else.
     /// </summary>
     private sealed record Ticket(Guid CallId, Guid Tenant, Guid User, string Session, DateTimeOffset ExpiresAt, bool Group = false,
-        bool Resume = false, Guid DeviceId = default, int Generation = 0);
+        bool Resume = false, Guid DeviceId = default, int Generation = 0, bool FreshEpoch = false);
     private sealed class ActiveInvite(Guid tenant, YapCallInvite invite)
     {
         public Guid Tenant { get; } = tenant;
@@ -454,7 +454,7 @@ public static class YapCallEndpoints
         api.MapPost("/groups/{id:guid}/resume", (Guid id, YapGroupResume request, HttpContext context, YapCallGateway gateway, CancellationToken ct) =>
         {
             if (request.DeviceId == Guid.Empty) throw new YapApiException(400, "An approved device is required.");
-            return gateway.ResumeGroupAsync(context.User, id, request.DeviceId, ct);
+            return gateway.ResumeGroupAsync(context.User, id, request.DeviceId, ct, request.FreshEpoch);
         });
         api.MapPost("/groups/{id:guid}/ready", async (Guid id, YapGroupReady request, HttpContext context, YapCallGateway gateway, CancellationToken ct) => { await gateway.ReadyGroupAsync(context.User, id, ct, request.Revision); return Results.NoContent(); });
         api.MapPost("/groups/{id:guid}/leave", async (Guid id, HttpContext context, YapCallGateway gateway, CancellationToken ct) => { await gateway.LeaveGroupAsync(context.User, id, ct); return Results.NoContent(); });

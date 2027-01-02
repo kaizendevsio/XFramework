@@ -100,7 +100,7 @@ public sealed partial class InventoryReportsE2ETests : PageTest
         app.UseStaticFiles(new StaticFileOptions
         {
             FileProvider = new PhysicalFileProvider(Path.Combine(root!.FullName, "src", "Presentation",
-                "XFramework.Portal.Features.Inventario", "obj", configuration, "net10.0", "scopedcss", "projectbundle")),
+                "XFramework.Portal.Features.Inventario", "obj", configuration, "net11.0", "scopedcss", "projectbundle")),
             RequestPath = "/_content/XFramework.Portal.Features.Inventario"
         });
         app.UseStaticFiles(new StaticFileOptions

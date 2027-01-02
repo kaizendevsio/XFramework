@@ -1,0 +1,11 @@
+@* A round icon on a soft tint of its colour: categories, wallets and labels the person has styled. *@
+<span class="sp-badge sp-badge--tint @(Small ? "sp-badge--sm" : Large ? "sp-badge--lg" : null)" style="--badge-c:@Charts.ColorOf(Color)" aria-hidden="true">
+    <LucideIcon Name="@Looks.Icon(Icon)" Size="@(Small ? 16 : Large ? 28 : 18)" />
+</span>
+
+@code {
+    [Parameter, EditorRequired] public string Icon { get; set; } = "Circle";
+    [Parameter, EditorRequired] public string Color { get; set; } = "#898781";
+    [Parameter] public bool Small { get; set; }
+    [Parameter] public bool Large { get; set; }
+}

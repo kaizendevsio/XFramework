@@ -23,6 +23,53 @@ namespace XFramework.Domain.Migrations
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "uuid-ossp");
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Wallets.Domain.Shared.Contracts.SpendingProfile", b =>
+            {
+                b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<Guid>("OwnerId").HasColumnType("uuid");
+                b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer");
+                b.Property<string>("Document").IsRequired().HasColumnType("jsonb");
+                b.Property<DateTime>("ModifiedAt").HasColumnType("timestamp with time zone");
+                b.HasKey("TenantId", "OwnerId");
+                b.ToTable("SpendingProfile", "Wallet");
+            });
+            modelBuilder.Entity("Wallets.Domain.Shared.Contracts.SpendingAnnotation", b =>
+            {
+                b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<Guid>("OwnerId").HasColumnType("uuid");
+                b.Property<Guid>("EntryId").HasColumnType("uuid");
+                b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer");
+                b.Property<Guid?>("CategoryId").HasColumnType("uuid");
+                b.Property<Guid[]>("LabelIds").IsRequired().HasColumnType("uuid[]");
+                b.Property<string>("Note").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)");
+                b.Property<DateTime>("EffectiveAt").HasColumnType("timestamp with time zone");
+                b.Property<DateTime>("ModifiedAt").HasColumnType("timestamp with time zone");
+                b.HasKey("TenantId", "OwnerId", "EntryId");
+                b.HasIndex("EntryId");
+                b.HasIndex("TenantId", "OwnerId", "EffectiveAt");
+                b.ToTable("SpendingAnnotation", "Wallet");
+                b.HasOne("Wallets.Domain.Shared.Contracts.WalletLedgerEntry", null).WithMany().HasForeignKey("EntryId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+            modelBuilder.Entity("Wallets.Domain.Shared.Contracts.SpendingPhotoAttachment", b =>
+            {
+                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<Guid>("OwnerId").HasColumnType("uuid");
+                b.Property<Guid>("EntryId").HasColumnType("uuid");
+                b.Property<Guid>("StorageFileId").HasColumnType("uuid");
+                b.Property<string>("ContentType").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
+                b.Property<long>("SizeBytes").HasColumnType("bigint");
+                b.Property<int>("Width").HasColumnType("integer");
+                b.Property<int>("Height").HasColumnType("integer");
+                b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                b.HasKey("Id");
+                b.HasIndex("EntryId");
+                b.HasIndex("TenantId", "OwnerId", "EntryId");
+                b.HasIndex("TenantId", "StorageFileId").IsUnique();
+                b.ToTable("SpendingPhotoAttachment", "Wallet");
+                b.HasOne("Wallets.Domain.Shared.Contracts.WalletLedgerEntry", null).WithMany().HasForeignKey("EntryId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            });
+
             modelBuilder.Entity("Attendance.Domain.Shared.Contracts.AttendanceAdjustment", b =>
                 {
                     b.Property<Guid>("Id")

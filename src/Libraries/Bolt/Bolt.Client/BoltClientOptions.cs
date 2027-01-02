@@ -52,6 +52,11 @@ public class BoltClientOptions
     /// </summary>
     public Func<CancellationToken, ValueTask<string?>>? AccessTokenProvider { get; set; }
 
+    /// <summary>Native hosts can supply same-origin cookies/headers without routing
+    /// credentials through browser JavaScript. Unsupported in browser runtimes.
+    /// Called for each new socket before connection, inside its attempt timeout.</summary>
+    public Func<System.Net.WebSockets.ClientWebSocketOptions, CancellationToken, ValueTask>? ConfigureWebSocket { get; set; }
+
     /// <summary>
     /// Sends the access token as ?access_token= instead of an Authorization header.
     /// This is required by browser WebSocket clients that cannot set custom headers.

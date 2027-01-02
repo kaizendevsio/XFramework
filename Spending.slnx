@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="src/Modules/XFramework.Spending/Spending.Contracts/Spending.Contracts.csproj" />
+  <Project Path="src/Presentation/XFramework.Spending.Server/XFramework.Spending.Server.csproj" />
+  <Project Path="src/Presentation/XFramework.Spending.Core/XFramework.Spending.Core.csproj" />
+  <Project Path="src/Presentation/XFramework.Spending.Maui/XFramework.Spending.Maui.csproj" />
+  <Project Path="src/Presentation/XFramework.Spending.Shared/XFramework.Spending.Shared.csproj" />
+  <Project Path="src/Presentation/XFramework.Spending.Web/XFramework.Spending.Web.csproj" />
+  <Project Path="src/Tests/Spending.Tests/Spending.Tests.csproj" />
+</Solution>

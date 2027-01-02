@@ -556,8 +556,9 @@ public sealed class WalletOperationsService : IWalletOperationsService
             var fee = feeResult.Data!.RequestedFee;
             var totalDebit = request.TotalAmount + fee;
 
-            // Check sufficient balance
-            if (wallet.AvailableBalance < totalDebit)
+            // A completed debit may have consumed the balance. Let the ledger verify the replay hash.
+            if (wallet.AvailableBalance < totalDebit &&
+                !await HasProcessedIdempotencyKey(tenant.Id, request, cancellationToken))
             {
                 _logger.InsufficientBalance(wallet.Id, totalDebit, wallet.AvailableBalance);
                 return Result.Failure("Insufficient funds", 400);

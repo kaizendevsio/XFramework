@@ -341,7 +341,10 @@ globalThis.__boltCallStart = (height, windowMs = 5000) => {
 globalThis.__boltCallDamage = () => [...state.remotes.values()].map(r => `corrupt=${r.corrupt} broken=${r.brokenReference} resets=${r.resets}`).join(' ');
 
 /// Measurement window: everything below counts renders and audio from this moment on.
-globalThis.__boltCallMeasure = () => { state.measureFrom = performance.now(); };
+globalThis.__boltCallMeasure = () => {
+    state.measureFrom = performance.now();
+    state.audio.clear();
+};
 
 /// The receiving side's numbers since the measurement window opened.
 globalThis.__boltCallResult = () => {

@@ -66,6 +66,10 @@ public sealed partial class YapCallGateway
             if (!member.Accepted)
             {
                 member.Accepted = true; member.Session = session; member.DeviceId = deviceId;
+                // History may only ever learn of this authenticated acceptance by the sole invited
+                // peer: never the caller's implicit one, never a seat of a larger invitation.
+                if (credential != room.Caller && room.Members.Count == 2 && room.AcceptedPeer is null)
+                    room.AcceptedPeer = credential;
                 AdvanceGroupRoster(room);
                 PublishGroupLocked(room, "group-roster");
             }
@@ -224,6 +228,7 @@ public sealed partial class YapCallGateway
         TaskCompletionSource closed;
         CancellationTokenSource? superseded = null;
         Task? previous = null;
+        bool freshEpoch;
         lock (gate)
         {
             if (!tickets.TryGetValue(token, out var ticket) || !ticket.Group || ticket.ExpiresAt <= DateTimeOffset.UtcNow ||
@@ -234,6 +239,7 @@ public sealed partial class YapCallGateway
             RequireAccepted(member, context.User);
             // Consumed before anything can fail or wait: a ticket is never good for a second upgrade.
             tickets.Remove(token);
+            freshEpoch = ticket.Resume && ticket.FreshEpoch;
             if (ticket.Resume)
             {
                 // Bound to the seat as it was when the ticket was issued, on this device. A newer resume
@@ -269,6 +275,14 @@ public sealed partial class YapCallGateway
             {
                 GetGroup(tenant, credential, room.Id); RequireAccepted(member, context.User);
                 if (member.Generation != generation) throw new YapApiException(409, "This call is already connected.");
+                // Native hosts recreate their SFrame counters with the socket.
+                // Rotate only after consuming this authenticated, generation-bound
+                // admission, never merely on issuing an unused resume ticket.
+                if (freshEpoch)
+                {
+                    AdvanceGroupRoster(room);
+                    PublishGroupLocked(room, "group-roster");
+                }
             }
             var identity = new ClaimsIdentity(context.User.Identity as ClaimsIdentity);
             identity.AddClaim(new("bolt_media_client_id", ClientId(room.Id, credential)));
@@ -509,6 +523,8 @@ public sealed partial class YapCallGateway
         public bool HadVideo;
         public bool Started;
         public DateTimeOffset? ConnectedAt;
+        /// <summary>The sole invited peer, once their own authenticated acceptance succeeded. Internal to history only.</summary>
+        public Guid? AcceptedPeer;
     }
     private sealed class GroupMember
     {

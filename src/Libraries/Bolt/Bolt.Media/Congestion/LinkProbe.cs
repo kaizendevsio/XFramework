@@ -220,10 +220,13 @@ public sealed class LinkProbe
                 }
                 else
                 {
-                    // A step that failed delivered what the link carries, never more than it was offered.
+                    // The first burst can be batched as WebKit opens the channel. Stop probing on
+                    // queue growth, but if nearly the full pace arrived without loss, let the normal
+                    // media ramp find the limit instead of capping it at that first burst for 10 s.
                     var delivered = step.UplinkKbps > 0 ? Math.Min(step.UplinkKbps, step.TestedKbps) : 0;
+                    upAtLeast = up == 0 && step.UplinkLost == 0 && step.UplinkDelayGrowthMs >= MaxDelayGrowthMs &&
+                                delivered >= step.OfferedKbps * 0.95;
                     up = up > 0 ? Math.Max(up, delivered) : delivered > 0 ? delivered : step.TestedKbps / 2;
-                    upAtLeast = false;
                 }
             }
             if (!step.EchoRequested || !downAtLeast) { if (last) break; continue; }

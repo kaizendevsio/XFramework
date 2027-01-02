@@ -1,0 +1,109 @@
+@inherits SpendingComponentBase
+
+@{
+    var currency = State.SelectedCurrency ?? State.Currencies.FirstOrDefault();
+    var months = State.RecentMonths(State.TrendMonths);
+    var flows = currency is null ? [] : Charts.Monthly(State, currency, months);
+    var complete = flows.Where(x => !x.Partial).ToList();
+}
+<Navbar Title="Trends" BackTo="@BackTo" />
+<div class="page-content">
+    @* One filter row above everything it scopes. *@
+    <div class="block sp-block-tight sp-filters">
+        <Segmented TValue="int" Label="Range" Options="Ranges" Value="State.TrendMonths" ValueChanged="State.SetTrendMonths" />
+        @if (State.Currencies.Count > 1 && currency is not null)
+        {
+            <Segmented TValue="string" Label="Currency" Value="@currency" ValueChanged="State.SelectCurrency"
+                       Options="@State.Currencies.Select(c => (c, c)).ToList()" />
+        }
+    </div>
+
+    @if (State.HistoryError is { } error)
+    {
+        <div class="sp-error sp-error--inline" role="alert">
+            <LucideIcon Name="wifi-off" Size="18" />
+            <span class="sp-error__text"><strong>Couldn't load every month.</strong> @error</span>
+            <button type="button" class="button button-small button-fill button-round color-red" disabled="@State.IsHistoryLoading"
+                    @onclick="() => State.EnsureHistoryAsync(State.TrendMonths)">Try again</button>
+        </div>
+    }
+
+    @if (currency is null)
+    {
+        <EmptyState Icon="chart-column" Title="No wallets yet" Body="Trends appear once you have a wallet and some activity." />
+    }
+    else if (flows.Count == 0)
+    {
+        <div class="block block-strong inset sp-chart-card" role="status" aria-label="Loading trends">
+            <span class="sp-skel sp-skel--chart"></span>
+        </div>
+    }
+    else
+    {
+        var points = flows.Select(f => new ChartPoint(Charts.ShortMonth(f.Month),
+            SpendingInsights.MonthLabel(f.Month) + (f.Partial ? " so far" : null), [f.Income, f.Spent])).ToList();
+        <div class="block block-strong inset sp-chart-card @(State.IsHistoryLoading ? "is-refreshing" : null)">
+            <p class="sp-chart-card__title">Income and spending in @currency</p>
+            <ColumnChart Series="FlowSeries" Points="@points" Currency="@currency"
+                         AriaLabel="@($"Income and spending in {currency} for the last {flows.Count} months")" />
+        </div>
+
+        <div class="block sp-block-tight">
+            <div class="grid grid-cols-2 grid-gap">
+                <div class="sp-tile">
+                    <p class="sp-tile__label">Average spent a month</p>
+                    <p class="sp-tile__value sp-amount">@(complete.Count == 0 ? "—" : SpendingInsights.Money(decimal.Round(complete.Average(x => x.Spent), SpendingMoney.Precision(currency)), currency))</p>
+                    <p class="sp-tile__hint">@(complete.Count == 0 ? "Needs a full month" : $"{complete.Count} full {(complete.Count == 1 ? "month" : "months")}")</p>
+                </div>
+                <div class="sp-tile">
+                    @{ var kept = flows.Sum(x => x.Net); }
+                    <p class="sp-tile__label">@(kept < 0 ? "Overspent" : "Kept") in @flows.Count @(flows.Count == 1 ? "month" : "months")</p>
+                    <p class="sp-tile__value sp-amount @(kept < 0 ? "sp-text-danger" : "sp-text-income")">@SpendingInsights.Money(Math.Abs(kept), currency)</p>
+                    <p class="sp-tile__hint">Income minus spending</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="block-title">By month</div>
+        <div class="list list-strong inset list-dividers media-list">
+            <ul>
+                @foreach (var f in flows.AsEnumerable().Reverse())
+                {
+                    var month = f.Month;
+                    <li>
+                        <button type="button" class="item-link item-content" @onclick="() => State.ShowMonthInActivityAsync(month)">
+                            <div class="item-inner">
+                                <div class="item-title-row">
+                                    <div class="item-title">@SpendingInsights.MonthLabel(f.Month)@(f.Partial ? " (so far)" : null)</div>
+                                    <div class="item-after sp-amount @(f.Net < 0 ? "sp-text-danger" : "sp-text-income")">@SpendingInsights.SignedMoney(f.Net, currency)</div>
+                                </div>
+                                <div class="item-subtitle sp-amount">
+                                    <i class="sp-key" style="background:@Charts.IncomeColor" aria-hidden="true"></i>In @SpendingInsights.Money(f.Income, currency)
+                                    <i class="sp-key sp-key--gap" style="background:@Charts.SpendingColor" aria-hidden="true"></i>Out @SpendingInsights.Money(f.Spent, currency)
+                                </div>
+                            </div>
+                        </button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+    <div class="block-footer sp-footnote">
+        UTC months. Moving money between your own wallets isn't income or spending.
+    </div>
+</div>
+
+@code {
+    [Parameter] public string? BackTo { get; set; }
+
+    private static readonly IReadOnlyList<(int Value, string Text)> Ranges = [(3, "3 months"), (6, "6 months"), (12, "12 months")];
+    private static readonly IReadOnlyList<ChartSeries> FlowSeries = [new("Income", Charts.IncomeColor), new("Spending", Charts.SpendingColor)];
+
+    protected override void OnAfterRender(bool firstRender) => EnsureHistory();
+
+    private void EnsureHistory()
+    {
+        if (State.HasLoaded && !State.IsHistoryLoading && State.HistoryError is null && !State.HasHistory(State.TrendMonths))
+            _ = State.EnsureHistoryAsync(State.TrendMonths);
+    }
+}

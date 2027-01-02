@@ -1,0 +1,18 @@
+@* Empty state as a Framework7 inset block. *@
+<div class="block block-strong inset sp-empty">
+    <span class="sp-empty__icon" aria-hidden="true"><LucideIcon Name="@Icon" Size="24" /></span>
+    <p class="sp-empty__title">@Title</p>
+    <p class="sp-empty__body">@Body</p>
+    @if (ActionText is not null)
+    {
+        <button type="button" class="button button-fill button-round sp-empty__action" @onclick="OnAction">@ActionText</button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public string Body { get; set; } = string.Empty;
+    [Parameter] public string Icon { get; set; } = "sprout";
+    [Parameter] public string? ActionText { get; set; }
+    [Parameter] public EventCallback OnAction { get; set; }
+}

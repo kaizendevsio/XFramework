@@ -275,7 +275,9 @@ public sealed class ServiceIdentityComposeContractTests
         [
             XFrameworkServiceScopes.TenantTarget,
             XFrameworkServiceScopes.WalletsAdmin,
-            XFrameworkServiceScopes.DataContextQueryAllTenants
+            XFrameworkServiceScopes.DataContextQueryAllTenants,
+            XFrameworkServiceScopes.StorageRead,
+            XFrameworkServiceScopes.StorageWrite
         ]);
         ExtractAllowedScopesForClient(compose, XFrameworkServiceNames.Pos).Should().Contain(
         [
@@ -284,8 +286,9 @@ public sealed class ServiceIdentityComposeContractTests
         ]);
 
         var wallets = ExtractService(compose, "wallets");
-        wallets.Should().NotContain("ServiceIdentity__DefaultScopes__2:");
-        wallets.Should().NotContain("ServiceIdentity__DefaultScopes__3:");
+        // Wallets requests only what receipt photos need beyond its defaults: Storage read/write, no tenant targeting.
+        wallets.Should().Contain("ServiceIdentity__DefaultScopes__2: storage.read");
+        wallets.Should().Contain("ServiceIdentity__DefaultScopes__3: storage.write");
         wallets.Should().NotContain("ServiceIdentity__DefaultScopes__4:");
 
         var pos = ExtractService(compose, "pos");

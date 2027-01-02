@@ -6,6 +6,7 @@ using Wallets.Api.Features.Batch.IncrementBatch;
 using Wallets.Api.Features.Batch.TransferBatch;
 using Wallets.Api.Features.Wallets.Get;
 using Wallets.Api.Features.Wallets.GetByCredential;
+using Wallets.Api.Features.Spending.Photos;
 using Wallets.Api.Generated;
 using XFramework.Core.DataContext;
 using XFramework.Core.Extensions;
@@ -39,7 +40,8 @@ builder.Services.AddOpenApi("v1", options =>
         api.RelativePath?.StartsWith("api/wallets/approvals", StringComparison.OrdinalIgnoreCase) == true ||
         api.RelativePath?.StartsWith("api/wallets/cases", StringComparison.OrdinalIgnoreCase) == true ||
         api.RelativePath?.StartsWith("api/wallets/policy", StringComparison.OrdinalIgnoreCase) == true ||
-        api.RelativePath?.StartsWith("api/wallets/reports", StringComparison.OrdinalIgnoreCase) == true;
+        api.RelativePath?.StartsWith("api/wallets/reports", StringComparison.OrdinalIgnoreCase) == true ||
+        api.RelativePath?.StartsWith("api/wallets/spending", StringComparison.OrdinalIgnoreCase) == true;
 });
 
 // Register FluentValidation validators from this assembly
@@ -106,6 +108,9 @@ XFramework.GeneratedEndpoints.GeneratedEntityEndpointRoutes.MapGeneratedEntityEn
 // Manual endpoints with custom param binding (route params, headers)
 GetWalletEndpoint.Map(app);
 GetWalletsByCredentialEndpoint.Map(app);
+
+// Receipt photo upload: binary body (not JSON/base64), up to 10 MB, owner-checked.
+app.MapSpendingPhotoUploadEndpoint();
 
 // Batch endpoints (manual — complex IResult returns)
 app.MapBatchIncrementEndpoint();

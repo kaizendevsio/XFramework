@@ -50,6 +50,25 @@ public sealed class CallFastStartTests
     }
 
     [Test]
+    public void FirstBurst_DeliveredAtPaceDespiteStartupJitter_AllowsThePictureToClimb()
+    {
+        // WebKit's first 600 kbps burst on the 20 Mbps path. All packets arrived, but in batches.
+        var first = new ProbeStep(600, 13, 599, 0, 37, 391, 13, 135, false, false, SentKbps: 600);
+        var result = LinkProbe.Conclude([first], 394, 53);
+        var sim = new StartSimulation(capacityKbps: 20_000, oneWayMs: 15, preferredHeight: 1080);
+        sim.Begin(new StartHints(UplinkKbps: result.UplinkKbps, UplinkAtLeast: result.UplinkAtLeast));
+        sim.Run(10_000);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.UplinkKbps, Is.EqualTo(599));
+            Assert.That(result.UplinkAtLeast, Is.True);
+            Assert.That(sim.TimeToHeightMs(1080), Is.Not.Null.And.LessThanOrEqualTo(10_000));
+            Assert.That(LinkProbe.Conclude([first with { UplinkLost = 3 }], 394).UplinkAtLeast, Is.False);
+            Assert.That(LinkProbe.Conclude([first with { UplinkKbps = 512 }], 394).UplinkAtLeast, Is.False);
+        });
+    }
+
+    [Test]
     public void Probe_A512kUplink_StopsAtTheFirstStepItCannotCarry_AndMeasuresIt()
     {
         var result = ProbeThrough(upKbps: 512, downKbps: 20_000);

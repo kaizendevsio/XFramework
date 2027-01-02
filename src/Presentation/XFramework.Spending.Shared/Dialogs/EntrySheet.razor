@@ -1,0 +1,405 @@
+@inherits SpendingComponentBase
+@inject PhotoInterop Photos
+
+<BottomSheet Open="@IsOpen" Title="@(_kind == EntryKind.Income ? "Add income" : "Add expense")" Busy="@_saving" OnClose="Close" OnKey="OnKey">
+    <Header>
+        <Segmented TValue="EntryKind" Label="Entry type" Options="Kinds" Value="_kind" ValueChanged="SetKind" Disabled="@_saving" Class="sp-sheet__seg" />
+    </Header>
+    <Action>
+        @if (State.Wallets.Count > 0 && Wallet is { } w)
+        {
+            var blocked = Amount <= 0 || (_kind == EntryKind.Expense && Amount > w.AvailableBalance);
+            <button type="button" class="sp-sheet__done @(_done ? "is-done" : null)" disabled="@(blocked || _saving)" @onclick="SaveAsync"
+                    aria-label="@(_canRetry ? "Try saving again" : Amount > 0 ? $"Save {SpendingInsights.Money(Amount, w.Currency)} {(_kind == EntryKind.Income ? "income" : "expense")}" : _kind == EntryKind.Income ? "Save income" : "Save expense")"
+                    title="@(_kind == EntryKind.Income ? "Save income" : "Save expense")">
+                @if (_saving && !_done)
+                {
+                    <span class="sp-sheet__done-spinner" role="status" aria-label="Saving"></span>
+                }
+                else
+                {
+                    <LucideIcon Name="@(_canRetry ? "rotate-cw" : "check")" Size="22" StrokeWidth="2.75" />
+                }
+            </button>
+        }
+        else
+        {
+            <span class="sp-sheet__side"></span>
+        }
+    </Action>
+    <ChildContent>
+        @if (State.Wallets.Count == 0)
+        {
+            <EmptyState Icon="wallet" Title="You need a wallet first" Body="Create a wallet, then record what comes in and goes out."
+                        ActionText="Create a wallet" OnAction="CreateWalletInstead" />
+        }
+        else if (Wallet is { } wallet)
+        {
+            var over = _kind == EntryKind.Expense && Amount > wallet.AvailableBalance;
+            <div class="sp-amount-entry">
+                <p class="sp-amount-big @(over ? "is-over" : null) @(_shake ? "sp-shake" : null)" aria-live="polite">
+                    <span class="sp-amount-big__sym">@SpendingInsights.Symbol(wallet.Currency)</span><span class="sp-amount-digits" @key="_amount">@AmountInput.Display(_amount)</span>
+                </p>
+                <p class="sp-amount-hint @(over || _amountError is not null ? "is-error" : null)">
+                    @(_amountError ?? (over ? $"Only {SpendingInsights.Money(wallet.AvailableBalance, wallet.Currency)} in {wallet.Name}"
+                        : _kind == EntryKind.Expense ? $"{SpendingInsights.Money(wallet.AvailableBalance, wallet.Currency)} available in {wallet.Name}"
+                        : $"Into {wallet.Name}"))
+                </p>
+            </div>
+
+            @* Wallet and category: native pickers (the phone's own wheel or list), shown as two compact fields. *@
+            IEnumerable<SpendingWallet> wallets = State.VisibleWallets.Any(x => x.Id == wallet.Id) ? State.VisibleWallets : State.VisibleWallets.Prepend(wallet);
+            <div class="sp-pickers">
+                <label class="sp-picker">
+                    <LucideIcon Name="@SpendingInsights.WalletIcon(wallet.Name)" Size="18" />
+                    <span class="sp-picker__text" aria-hidden="true">@wallet.Name</span>
+                    <LucideIcon Name="chevrons-up-down" Size="16" />
+                    <select aria-label="Wallet" disabled="@_saving" value="@wallet.Id.ToString()" @onchange="PickWallet">
+                        @foreach (var w in wallets)
+                        {
+                            <option value="@w.Id.ToString()">@w.Name (@w.Currency)</option>
+                        }
+                    </select>
+                </label>
+                <label class="sp-picker">
+                    <CategoryBadge Category="@_category" CategoryId="@_categoryId" Kind="@_kind" Small="true" />
+                    <span class="sp-picker__text" aria-hidden="true">@_category</span>
+                    <LucideIcon Name="chevrons-up-down" Size="16" />
+                    <select aria-label="Category" disabled="@_saving" value="@CategoryKey(_categoryId, _category)" @onchange="PickCategory" @key="_categoryPickerVersion">
+                        @foreach (var (id, name) in Categories)
+                        {
+                            <option value="@CategoryKey(id, name)">@name</option>
+                        }
+                        @if (State.Customization is not null)
+                        {
+                            <option value="@NewCategoryValue">New category…</option>
+                        }
+                    </select>
+                </label>
+            </div>
+            <div class="sp-chips sp-chips--new-category">
+                <NewCategoryInline @ref="_newCategory" Kind="@_kind" Disabled="@_saving" HideButton="true" OnFocusChanged="f => _noteFocused = f"
+                                   OnCreated="c => { _category = c.Name; _categoryId = c.Id; Touch(); }" />
+            </div>
+            @if (State.LabelsList().Count > 0)
+            {
+                <div class="sp-chips-row">
+                    <LabelChips Selected="_labels" SelectedChanged="v => { _labels = v; Touch(); }" Disabled="@_saving" />
+                </div>
+            }
+            @* The note grows with its text; the camera inside it adds receipt photos (attached right after the entry saves). *@
+            <div class="sp-field sp-field--note">
+                <LucideIcon Name="pencil-line" Size="18" />
+                <textarea rows="3" class="sp-autosize" maxlength="200" placeholder="Add a note" aria-label="Note" autocomplete="off" disabled="@_saving" value="@_note"
+                          @oninput="e => { _note = e.Value?.ToString() ?? string.Empty; Touch(); }"
+                          @onfocus="() => _noteFocused = true" @onblur="() => _noteFocused = false"></textarea>
+                @if (_photos.Count < SpendingPhotoLimits.MaxPerEntry)
+                {
+                    <PhotoPicker IconOnly="true" Disabled="@_saving" OnPicked="p => { _photos.Add(p); _photoError = null; }" OnError="e => _photoError = e" />
+                }
+            </div>
+            @if (_photos.Count > 0)
+            {
+                <div class="sp-chips sp-sheet-photos" role="group" aria-label="Receipt photos">
+                    @foreach (var photo in _photos)
+                    {
+                        <span class="sp-pending-photo" @key="photo.Token">
+                            <img src="@photo.Preview" alt="Receipt photo to add" />
+                            <button type="button" class="sp-pending-photo__remove" aria-label="Don't add this photo" title="Remove" disabled="@_saving"
+                                    @onclick="() => DropPhotoAsync(photo)"><LucideIcon Name="x" Size="14" StrokeWidth="3" /></button>
+                        </span>
+                    }
+                </div>
+            }
+            @if (_photoError is not null)
+            {
+                <p class="sp-inline-error sp-inline-error--block" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_photoError</span></p>
+            }
+
+            <label class="sp-field sp-field--inset">
+                <LucideIcon Name="calendar" Size="18" />
+                <span class="sp-field__label">Date (UTC)</span>
+                <input type="date" class="sp-field__date" min="1900-01-01" max="@Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" required disabled="@_saving"
+                       value="@_date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" @onchange="SetDate"
+                       @onfocus="() => _noteFocused = true" @onblur="() => _noteFocused = false" />
+            </label>
+
+            @if (_error is not null)
+            {
+                <p class="sp-inline-error sp-inline-error--block" role="alert">
+                    <LucideIcon Name="circle-alert" Size="16" />
+                    <span>@_error @if (_canRetry) {<span class="sp-inline-error__more">Tap the arrow to try again; the same details won't record it twice.</span>}</span>
+                </p>
+            }
+
+            <Keypad AllowDecimal="@(SpendingMoney.Precision(wallet.Currency) > 0)" Disabled="@_saving" OnKey="Press" />
+        }
+    </ChildContent>
+</BottomSheet>
+
+@code {
+    private static readonly IReadOnlyList<(EntryKind Value, string Text)> Kinds = [(EntryKind.Expense, "Expense"), (EntryKind.Income, "Income")];
+    private readonly IdempotencyKey _key = new();
+    private bool _wasOpen;
+    private EntryKind _kind = EntryKind.Expense;
+    private Guid _walletId;
+    private string _amount = string.Empty;
+    private string _category = SpendingCategories.Expenses[0];
+    private Guid? _categoryId;
+    private IReadOnlyList<Guid> _labels = [];
+    private DateTime _date;
+    private string _note = string.Empty;
+    private string? _error;
+    private string? _amountError;
+    private bool _saving;
+    private bool _done;
+    private bool _canRetry;
+    private bool _shake;
+    private bool _noteFocused;
+    private readonly List<PickedPhoto> _photos = [];
+    private string? _photoError;
+
+    private async Task DropPhotoAsync(PickedPhoto photo)
+    {
+        _photos.Remove(photo);
+        await Photos.ReleaseAsync(photo);
+    }
+
+    private async Task ReleasePhotosAsync()
+    {
+        foreach (var photo in _photos.ToList()) await Photos.ReleaseAsync(photo);
+        _photos.Clear();
+        _photoError = null;
+    }
+
+    private bool IsOpen => State.EntryDialogKind is not null;
+    private SpendingWallet? Wallet => State.FindWallet(_walletId) ?? State.VisibleWallets.FirstOrDefault() ?? State.Wallets.FirstOrDefault();
+    private DateTime Today => State.Now.UtcDateTime.Date;
+    private decimal Amount => AmountInput.Value(_amount);
+    /// <summary>Saved categories for this kind, in the person's order; the built-in names if settings haven't loaded.</summary>
+    private IReadOnlyList<(Guid? Id, string Name)> Categories => State.Customization is null
+        ? (_kind == EntryKind.Income ? SpendingCategories.Income : SpendingCategories.Expenses).Select(n => ((Guid?)null, n)).ToList()
+        : State.CategoriesOf(_kind).Select(c => ((Guid?)c.Id, c.Name)).ToList();
+
+    private void FirstCategory()
+    {
+        var first = Categories.FirstOrDefault();
+        _category = first.Name ?? "Other";
+        _categoryId = first.Id;
+    }
+
+    private void SetDate(ChangeEventArgs e)
+    {
+        if (DateTime.TryParseExact(e.Value?.ToString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) && date <= Today && date.Year >= 1900)
+            _date = DateTime.SpecifyKind(date, DateTimeKind.Utc);
+        Touch();
+    }
+
+    protected override void OnParametersSet() => SyncOpenState();
+
+    protected override bool ShouldRender()
+    {
+        SyncOpenState();
+        return true;
+    }
+
+    /// <summary>A fresh form, and a fresh idempotency key, each time the sheet opens.</summary>
+    private void SyncOpenState()
+    {
+        if (IsOpen && !_wasOpen)
+        {
+            _kind = State.EntryDialogKind ?? EntryKind.Expense;
+            var preferred = State.EntryDialogWalletId is { } id ? State.FindWallet(id) : null;
+            var fallback = State.Preferences.DefaultWalletId is { } d && !State.IsHidden(d) ? State.FindWallet(d) : null;
+            _walletId = (preferred ?? fallback ?? State.VisibleWallets.FirstOrDefault(x => x.Currency == State.SelectedCurrency) ?? State.VisibleWallets.FirstOrDefault()
+                ?? State.Wallets.FirstOrDefault())?.Id ?? Guid.Empty;
+            _amount = string.Empty;
+            FirstCategory();
+            _labels = [];
+            _date = Today;
+            _note = string.Empty;
+            _saving = _done = _shake = false;
+            _ = ReleasePhotosAsync();
+            Touch();
+            _key.Reset();
+        }
+        _wasOpen = IsOpen;
+    }
+
+    private void SetKind(EntryKind kind)
+    {
+        if (_kind == kind) return;
+        _kind = kind;
+        FirstCategory();
+        Touch();
+    }
+
+    private const string NewCategoryValue = "new-category";
+    private NewCategoryInline? _newCategory;
+    private int _categoryPickerVersion;
+
+    private static string CategoryKey(Guid? id, string name) => id?.ToString() ?? "name:" + name;
+
+    private void PickWallet(ChangeEventArgs e)
+    {
+        if (!Guid.TryParse(e.Value?.ToString(), out var id) || State.FindWallet(id) is not { } wallet) return;
+        _walletId = wallet.Id;
+        _amount = AmountInput.Fit(_amount, wallet.Currency);
+        Touch();
+    }
+
+    private void PickCategory(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        if (value == NewCategoryValue)
+        {
+            // Not a category: open the name field and put the picker back on the current category.
+            _categoryPickerVersion++;
+            _newCategory?.OpenField();
+            return;
+        }
+        foreach (var (id, name) in Categories)
+        {
+            if (CategoryKey(id, name) != value) continue;
+            _category = name;
+            _categoryId = id;
+            Touch();
+            return;
+        }
+    }
+
+    /// <summary>Any edit makes this a different command: clear errors; the fingerprint then issues a new key.</summary>
+    private void Touch()
+    {
+        _error = null;
+        _amountError = null;
+        _canRetry = false;
+        _shake = false;
+    }
+
+    private void Press(string key)
+    {
+        if (_saving || Wallet is not { } wallet) return;
+        _amount = AmountInput.Press(_amount, key, wallet.Currency);
+        Touch();
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (_noteFocused || _saving) return;
+        if (e.Key.Length == 1 && char.IsAsciiDigit(e.Key[0])) Press(e.Key);
+        else if (e.Key is "." or ",") Press(AmountInput.Point);
+        else if (e.Key == "Backspace") Press(AmountInput.Delete);
+        else if (e.Key == "Enter") await SaveAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || Wallet is not { } wallet) return;
+        Touch();
+        var amount = Amount;
+        try
+        {
+            SpendingMoney.Validate(amount, wallet.Currency);
+        }
+        catch (SpendingException ex)
+        {
+            _amountError = ex.Message;
+            _shake = true;
+            return;
+        }
+        if (_kind == EntryKind.Expense && amount > wallet.AvailableBalance)
+        {
+            _shake = true;
+            return;
+        }
+
+        var note = _note.Trim();
+        // Today: recorded now (no date sent). An earlier day: that day at 00:00 UTC, as in the entry editor.
+        var date = _date == Today ? (DateTime?)null : DateTime.SpecifyKind(_date.Date, DateTimeKind.Utc);
+        var key = _key.For($"{_kind}|{wallet.Id}|{amount.ToString(CultureInfo.InvariantCulture)}|{_categoryId}|{_category}|{string.Join(",", _labels.Order())}|{date:O}|{note}");
+        var command = new EntryCommand(wallet.Id, _kind, amount, _category, note, key)
+        {
+            CategoryId = _categoryId, LabelIds = _labels.ToList(), EffectiveAt = date
+        };
+        try
+        {
+            SpendingApiClient.ValidateEntry(command, wallet);
+        }
+        catch (SpendingException ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+
+        _saving = true;
+        Guid entryId;
+        try
+        {
+            entryId = await State.RecordAsync(command);
+        }
+        catch (Exception ex)
+        {
+            _error = SpendingState.Describe(ex);
+            _canRetry = true;
+            _saving = false;
+            return;
+        }
+
+        _key.Reset();
+        // The entry is saved. Photos follow; a photo that fails doesn't undo the entry, and the toast says so.
+        var failedPhotos = await AttachPhotosAsync(entryId);
+        _done = true;
+        StateHasChanged();
+        await Task.Delay(450);
+        _saving = false;
+        if (State.EntryDialogKind is not null) State.CloseEntryDialog();
+        var saved = $"{SpendingInsights.Money(amount, wallet.Currency)} for {command.Category}, {wallet.Name}";
+        if (failedPhotos > 0)
+            State.ShowToast(_kind == EntryKind.Income ? "Income recorded" : "Expense recorded",
+                $"{saved}. {failedPhotos} {(failedPhotos == 1 ? "photo wasn't" : "photos weren't")} added; open the entry to try again.");
+        else
+            State.ShowToast(_kind == EntryKind.Income ? "Income recorded" : "Expense recorded", saved);
+    }
+
+    /// <summary>Attaches the picked photos to the new entry; returns how many could not be attached.</summary>
+    private async Task<int> AttachPhotosAsync(Guid entryId)
+    {
+        var total = _photos.Count;
+        if (total == 0) return 0;
+        var failed = 0;
+        // The money is already recorded: nothing in this phase may throw or leave the form saving.
+        try
+        {
+            foreach (var photo in _photos.ToList())
+            {
+                try
+                {
+                    if (entryId == Guid.Empty) throw new SpendingException("The entry ID wasn't returned.");
+                    await State.AttachPhotoAsync(entryId, await Photos.TakeBytesAsync(photo), photo.ContentType, refresh: false);
+                }
+                catch (Exception) { failed++; }
+            }
+            if (entryId != Guid.Empty && failed < total) await State.RefreshPhotosOfAsync(entryId);
+        }
+        catch (Exception) { failed = Math.Max(failed, 1); }
+        finally
+        {
+            try { await ReleasePhotosAsync(); } catch (Exception) { _photos.Clear(); }
+        }
+        return failed;
+    }
+
+    private void Close()
+    {
+        if (_saving) return;
+        _ = ReleasePhotosAsync();
+        State.CloseEntryDialog();
+    }
+
+    private void CreateWalletInstead()
+    {
+        State.CloseEntryDialog();
+        State.OpenCreateWalletDialog();
+    }
+}

@@ -1,0 +1,77 @@
+@*
+    Part-to-whole donut for one currency (at most six segments; Charts.CategorySlices folds the rest). Segments are
+    separated by 2px of the card surface. Tap a segment to read it in the centre, then "Details" to drill into that
+    category; tap it again or tap the centre to go back to the total. The legend list that follows the donut on the
+    page carries every value and is the keyboard path, so the drawing itself is hidden from assistive technology.
+*@
+@{
+    const double C = 100, R = 90, Rin = 64;
+    var total = Slices.Sum(x => x.Amount);
+    var active = Slices.FirstOrDefault(x => x.Key == _selected);
+}
+<div class="sp-donut @(active is null ? null : "has-selection")">
+    <svg class="sp-donut__svg" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+        @if (total <= 0)
+        {
+            <circle class="sp-donut__empty" cx="100" cy="100" r="@Charts.N((R + Rin) / 2)" stroke-width="@Charts.N(R - Rin)" />
+        }
+        else if (Slices.Count == 1)
+        {
+            var only = Slices[0];
+            <circle class="sp-donut__seg is-on" cx="100" cy="100" r="@Charts.N((R + Rin) / 2)" stroke="@only.Color" stroke-width="@Charts.N(R - Rin)"
+                    @onclick="() => Toggle(only.Key)" />
+        }
+        else
+        {
+            var angle = 0.0;
+            foreach (var slice in Slices)
+            {
+                var sweep = (double)(slice.Amount / total) * Math.PI * 2;
+                var key = slice.Key;
+                var on = key == _selected;
+                <path class="sp-donut__seg @(on ? "is-on" : null)" d="@Charts.SectorPath(C, C, on ? R + 6 : R, Rin, angle, angle + sweep)" fill="@slice.Color"
+                      @onclick="() => Toggle(key)" />
+                angle += sweep;
+            }
+        }
+    </svg>
+    <div class="sp-donut__center" aria-live="polite" aria-atomic="true">
+        @if (active is not null)
+        {
+            <span class="sp-donut__caption"><i class="sp-key" style="background:@active.Color" aria-hidden="true"></i>@active.Name</span>
+            <strong class="sp-donut__value sp-amount" @key="active.Key">@SpendingInsights.Money(active.Amount, Currency)</strong>
+            <span class="sp-donut__sub">@SpendingInsights.Percent(active.Share) in @active.Count @(active.Count == 1 ? "entry" : "entries")</span>
+            @if (active.Openable)
+            {
+                <button type="button" class="link sp-donut__open" @onclick="() => OnOpen.InvokeAsync(active.Key)">Details<LucideIcon Name="chevron-right" Size="14" StrokeWidth="2.5" /></button>
+            }
+            else
+            {
+                <button type="button" class="link sp-donut__open" @onclick="() => _selected = null">Show total</button>
+            }
+        }
+        else
+        {
+            <span class="sp-donut__caption">@Caption</span>
+            <strong class="sp-donut__value sp-amount" @key="total">@SpendingInsights.Money(total, Currency)</strong>
+            <span class="sp-donut__sub">@Subtitle</span>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<DonutSlice> Slices { get; set; } = [];
+    [Parameter, EditorRequired] public string Currency { get; set; } = string.Empty;
+    [Parameter] public string Caption { get; set; } = "Spent";
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public EventCallback<string> OnOpen { get; set; }
+
+    private string? _selected;
+
+    protected override void OnParametersSet()
+    {
+        if (_selected is not null && Slices.All(x => x.Key != _selected)) _selected = null;
+    }
+
+    private void Toggle(string key) => _selected = _selected == key ? null : key;
+}

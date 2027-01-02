@@ -1,0 +1,83 @@
+@inherits SpendingComponentBase
+
+@*
+    Framework7 tabbed views: a bottom tab bar and one view (page stack) per tab. Every tab keeps its stack
+    while you switch. Adding an entry is a separate control per theme, as on each platform:
+    iOS puts a round glass button beside the tab bar; Material uses a floating action button.
+*@
+@{ var index = Array.IndexOf(Tabs, State.View); }
+<div class="views tabs @(_entering ? "sp-entering" : null)" inert="@State.IsOverlayOpen">
+    <nav class="toolbar toolbar-bottom tabbar tabbar-icons" aria-label="Main">
+        <div class="toolbar-inner">
+            <div class="toolbar-pane" role="tablist">
+                @foreach (var view in Tabs)
+                {
+                    var on = State.View == view;
+                    <button type="button" role="tab" aria-selected="@(on ? "true" : "false")" class="tab-link @(on ? "tab-link-active" : null)"
+                            @onclick="() => State.NavigateAsync(view)">
+                        <i class="icon" aria-hidden="true"><LucideIcon Name="@IconOf(view)" Size="24" StrokeWidth="@(on ? 2.25 : 1.75)" /></i>
+                        <span class="tabbar-label">@LabelOf(view)</span>
+                    </button>
+                }
+                <span class="tab-link-highlight ios-only" aria-hidden="true"
+                      style="width:@(100 / Tabs.Length)%;transform:translate3d(@(index * 100)%,0,0)"></span>
+            </div>
+            <div class="right ios-only">
+                <button type="button" class="link icon-only sp-add" aria-label="Add entry" @onclick="() => State.OpenEntryDialog(EntryKind.Expense)">
+                    <i class="icon" aria-hidden="true"><LucideIcon Name="plus" Size="26" StrokeWidth="2.25" /></i>
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    @foreach (var view in Tabs)
+    {
+        <TabView View="view" />
+    }
+
+    <div class="fab fab-right-bottom md-only sp-fab">
+        <button type="button" aria-label="Add entry" @onclick="() => State.OpenEntryDialog(EntryKind.Expense)">
+            <i class="icon" aria-hidden="true"><LucideIcon Name="plus" Size="24" StrokeWidth="2.25" /></i>
+        </button>
+    </div>
+
+    @if (State.LoadError is { } error)
+    {
+        <div class="sp-error" role="alert">
+            <LucideIcon Name="wifi-off" Size="18" />
+            <span class="sp-error__text"><strong>Couldn't load your latest data.</strong> @error</span>
+            <button type="button" class="button button-small button-fill button-round color-red" disabled="@State.IsLoading" @onclick="State.RefreshAsync">Try again</button>
+        </div>
+    }
+</div>
+
+@code {
+    // The first screen after signing in (or opening the demo) eases in once; later renders don't replay it.
+    private bool _entering = true;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await Task.Delay(1200);
+        _entering = false;
+        StateHasChanged();
+    }
+
+    private static readonly SpendingView[] Tabs =[SpendingView.Overview, SpendingView.Wallets, SpendingView.Activity, SpendingView.Settings];
+
+    private static string IconOf(SpendingView view) => view switch
+    {
+        SpendingView.Wallets => "wallet",
+        SpendingView.Activity => "receipt",
+        SpendingView.Settings => "user-round",
+        _ => "house"
+    };
+
+    private static string LabelOf(SpendingView view) => view switch
+    {
+        SpendingView.Wallets => "Wallets",
+        SpendingView.Activity => "Activity",
+        SpendingView.Settings => "You",
+        _ => "Home"
+    };
+}

@@ -1,6 +1,6 @@
 ---
 status: active-index
-last_updated: 2026-06-13
+last_updated: 2026-11-15
 owner: ai-agents
 ---
 
@@ -10,10 +10,9 @@ Agents: read this file before starting or resuming non-trivial work. If the user
 
 ## Active
 
-No active plans currently registered on develop.
-
 | Plan | Status | Branch | Last Updated | Resume Prompt |
 |---|---|---|---|---|
+| [Spending app and .NET 11 upgrade](2026-11-14-001-feat-spending-dotnet11-plan.md) | Initial app built; manual Spendee parity in progress; bank connections excluded | `codex/dotnet11-spending-tenant` | 2026-11-15 | Read implementation status and UI-HANDOFF Round 11. Customization, graphs, budgets and CSV are built; finish demo credential diagnostics and live acceptance, then remaining manual parity. |
 
 ## Blocked
 

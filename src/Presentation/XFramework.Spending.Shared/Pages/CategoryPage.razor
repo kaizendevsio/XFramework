@@ -1,0 +1,81 @@
+@inherits SpendingComponentBase
+
+@{
+    var definition = Route.Id == Guid.Empty ? null : State.FindCategory(Route.Id);
+    var category = definition?.Name ?? Route.Name ?? "Other";
+    var currency = Route.Currency ?? State.SelectedCurrency ?? "USD";
+    var kind = Route.Kind == EntryKind.Income ? EntryKind.Income : EntryKind.Expense;
+    var income = kind == EntryKind.Income;
+    // Match by stable id when known: renames and a same-named archived category never mix in.
+    Func<SpendingEntry, bool> inCategory = Route.Id != Guid.Empty
+        ? x => x.Kind == kind && State.CategoryOf(x)?.Id == Route.Id
+        : x => x.Kind == kind && x.Category == Route.Name;
+    var entries = State.OverviewActivity.Where(x => x.Currency == currency && inCategory(x)).ToList();
+    var total = entries.Sum(x => x.Amount);
+    var summary = SpendingInsights.Summary(State, currency);
+    var whole = income ? summary.Income : summary.Expenses;
+    var months = State.RecentMonths(State.TrendMonths);
+    var flows = Charts.Monthly(State, currency, months, inCategory);
+    var color = Charts.CategoryColor(State, definition?.Id, category, kind);
+    Func<MonthFlow, decimal> value = f => income ? f.Income : f.Spent;
+}
+<Navbar Title="@category" BackTo="@BackTo" />
+<div class="page-content">
+    <div class="block sp-entry-hero">
+        <CategoryBadge Category="@category" CategoryId="@definition?.Id" Kind="@kind" Large="true" />
+        <p class="sp-entry-hero__amount sp-amount">@SpendingInsights.Money(total, currency)</p>
+        <p class="sp-entry-hero__title">
+            @(income ? "Received" : "Spent") in @SpendingInsights.MonthLabel(State.Month) (UTC)@(whole > 0 ? $", {SpendingInsights.Percent((double)(total / whole))} of {(income ? "income" : "spending")}" : null)
+        </p>
+    </div>
+
+    <div class="block sp-block-tight sp-filters">
+        <Segmented TValue="int" Label="Range" Options="Ranges" Value="State.TrendMonths" ValueChanged="State.SetTrendMonths" />
+    </div>
+    <div class="block block-strong inset sp-chart-card @(State.IsHistoryLoading ? "is-refreshing" : null)">
+        <p class="sp-chart-card__title">@category by month, in @currency</p>
+        @if (State.HistoryError is { } error)
+        {
+            <p class="sp-chart-card__note" role="alert">@error</p>
+        }
+        else if (flows.Count == 0)
+        {
+            <span class="sp-skel sp-skel--chart" role="status" aria-label="Loading months"></span>
+        }
+        else
+        {
+            var points = flows.Select(f => new ChartPoint(Charts.ShortMonth(f.Month),
+                SpendingInsights.MonthLabel(f.Month) + (f.Partial ? " so far" : null), [value(f)])).ToList();
+            <ColumnChart Series="@([new ChartSeries(income ? "received" : "spent", color)])" Points="@points" Currency="@currency"
+                         AriaLabel="@($"{category} {(income ? "income" : "spending")} in {currency} for the last {flows.Count} months")" />
+            var complete = flows.Where(x => !x.Partial).ToList();
+            @if (complete.Count > 0)
+            {
+                <p class="sp-chart-card__note sp-amount">
+                    Average @SpendingInsights.Money(decimal.Round(complete.Average(value), SpendingMoney.Precision(currency)), currency) a month
+                    over @complete.Count full @(complete.Count == 1 ? "month" : "months")
+                </p>
+            }
+        }
+    </div>
+
+    <div class="block-title">@SpendingInsights.MonthLabel(State.Month)</div>
+    <EntryList Entries="@entries" Wallets="@State.Wallets" Now="@State.Now">
+        <EmptyContent>
+            <EmptyState Title="@($"No {category.ToLowerInvariant()} {(income ? "income" : "spending")}")" Body="@($"Nothing in {currency} for this category in {SpendingInsights.MonthLabel(State.Month)}.")" />
+        </EmptyContent>
+    </EntryList>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingRoute Route { get; set; } = default!;
+    [Parameter] public string? BackTo { get; set; }
+
+    private static readonly IReadOnlyList<(int Value, string Text)> Ranges = [(3, "3 months"), (6, "6 months"), (12, "12 months")];
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (State.HasLoaded && !State.IsHistoryLoading && State.HistoryError is null && !State.HasHistory(State.TrendMonths))
+            _ = State.EnsureHistoryAsync(State.TrendMonths);
+    }
+}

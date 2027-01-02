@@ -17,10 +17,11 @@ public sealed class BoltTransportDiagnosticTests
             PreferredTransports = [BoltTransport.WebSocket],
             AccessTokenProvider = _ => throw new InvalidOperationException("secret-token-and-ticket")
         };
-        var error = Assert.ThrowsAsync<InvalidOperationException>(() => negotiator.ConnectAsync(
+        var error = Assert.CatchAsync<InvalidOperationException>(() => negotiator.ConnectAsync(
             new Uri("wss://yap.test/socket?ticket=private-ticket#private-fragment"), options, CancellationToken.None));
         Assert.Multiple(() =>
         {
+            Assert.That(error.GetBoltConnectFailure(), Is.EqualTo(BoltConnectFailure.UpgradeFailed));
             Assert.That(error!.Message, Does.Contain("wss://yap.test/socket"));
             Assert.That(error.Message, Does.Contain("InvalidOperationException"));
             Assert.That(error.Message, Does.Not.Contain("private"));

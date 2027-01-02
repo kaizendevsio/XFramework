@@ -32,6 +32,7 @@ on:
       - scripts/resolve-portal-trusted-proxy.py
       - scripts/deployment-scope.py
       - scripts/deployed-yap-baseline.py
+      - scripts/preserve-yapnext.py
       - scripts/prepare-dotnet-build-context.py
       - scripts/observe-core-services.sh
       - .github/workflows/deploy-xeon-dev.yml
@@ -310,6 +311,12 @@ jobs:
           docker compose --profile phase0-verification -f "$COMPOSE_FILE_PATH" config --format json |
             python3 scripts/prepare-dotnet-build-context.py \
               --output "$build_override" --services "${services[@]}"
+          # Both scopes build Yap. Never silently fall back to the legacy web client.
+          if [ "$ALLOW_EMPTY_HOST_BOOTSTRAP" = true ]; then
+            ssh "$DEPLOY_HOST" "cat '$REMOTE_DEPLOY_DIR/yapnext.tar'"
+          else
+            ssh "$DEPLOY_HOST" 'docker cp xframework-yap:/app/wwwroot/. -'
+          fi | python3 scripts/preserve-yapnext.py stage "$build_override"
           # Bound concurrency: avoid 16 competing dotnet publishers on the shared runner.
           printf '%s\n' "${services[@]}" | xargs -r -n 1 -P 2 \
             timeout --foreground --kill-after=30s 15m \
@@ -851,6 +858,13 @@ jobs:
           rm -f "$journal_probe"
           REMOTE_SCRIPT
 
+      - name: Verify Dev overlays and preserve rollback files
+        if: env.ALLOW_EMPTY_HOST_BOOTSTRAP != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh "$DEPLOY_HOST" "python3 - rollback '$REMOTE_RUN_DIR/pre-deployment'" < scripts/preserve-yapnext.py
+
       - name: Stop legacy Bolt Hub for bounded transition
         if: env.DEPLOY_SCOPE != 'yap'
         shell: bash
@@ -1179,6 +1193,14 @@ jobs:
             test "$ready" -eq 1
           done
           REMOTE_SCRIPT
+
+      - name: Verify deployed YapNext client
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh "$DEPLOY_HOST" 'python3 - verify' < scripts/preserve-yapnext.py
+          ssh "$DEPLOY_HOST" 'curl -fsS --max-time 15 http://127.0.0.1:5188/service-worker-assets.js' |
+            sha256sum | grep -q '^b75c17a21273d57dfd29171d299cdb870acc4410cf215a4b037e30dd323ff2de '
 
       - name: Verify Portal browser runtime
         if: env.DEPLOY_SCOPE != 'yap'

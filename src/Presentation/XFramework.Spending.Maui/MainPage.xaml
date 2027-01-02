@@ -1,0 +1,11 @@
+﻿<ContentPage xmlns:local="clr-namespace:XFramework.Spending.Maui"
+             xmlns:shared="clr-namespace:XFramework.Spending.Shared;assembly=XFramework.Spending.Shared"
+             x:Class="XFramework.Spending.Maui.MainPage">
+
+    <BlazorWebView x:Name="blazorWebView" HostPage="wwwroot/index.html">
+        <BlazorWebView.RootComponents>
+            <RootComponent Selector="#app" ComponentType="{x:Type shared:SpendingApp}" />
+        </BlazorWebView.RootComponents>
+    </BlazorWebView>
+
+</ContentPage>

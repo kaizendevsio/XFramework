@@ -1,7 +1,7 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
-COPY Directory.Packages.props Directory.Build.props* Version.props ./
+COPY global.json Directory.Packages.props Directory.Build.props Version.props ./
 COPY XFramework.slnx ./
 COPY src/ src/
 
@@ -12,7 +12,7 @@ RUN dotnet publish "src/Tools/XFramework.MigrationRunner/XFramework.MigrationRun
     -o /app/publish \
     --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 COPY --from=build /app/publish .
 ENTRYPOINT ["dotnet", "XFramework.MigrationRunner.dll"]

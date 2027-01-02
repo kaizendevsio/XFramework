@@ -1,0 +1,83 @@
+@inherits SpendingComponentBase
+
+@* Detail of one entry. Income and expenses can have their category, labels, note and date edited; amounts and
+   wallets can't be corrected or deleted yet (that needs a ledger-safe backend operation). *@
+@{
+    var entry = State.FindEntry(Route.Id) ?? Route.Entry;
+}
+<Navbar Title="@(entry is null ? "Entry" : SpendingInsights.KindLabel(entry.Kind))" BackTo="@BackTo" />
+<div class="page-content">
+    @if (entry is null)
+    {
+        <EmptyState Icon="receipt" Title="This entry isn't available" Body="It may belong to a month that is no longer loaded." />
+    }
+    else
+    {
+        var wallet = State.FindWallet(entry.WalletId);
+        var other = entry.Kind == EntryKind.Transfer
+            ? State.Activity.FirstOrDefault(x => x.OperationId == entry.OperationId && x.Id != entry.Id)
+            : null;
+        var otherWallet = other is null ? null : State.FindWallet(other.WalletId);
+        var hasNote = !string.IsNullOrWhiteSpace(entry.Note);
+
+        <div class="block sp-entry-hero">
+            <CategoryBadge Category="@entry.Category" CategoryId="@entry.CategoryId" Kind="@entry.Kind" Large="true" />
+            <p class="sp-entry-hero__amount sp-amount sp-amount--@entry.Kind.ToString().ToLowerInvariant()">@SpendingInsights.SignedAmount(entry)</p>
+            <p class="sp-entry-hero__title">@(hasNote ? entry.Note : entry.Category)</p>
+        </div>
+
+        <div class="list list-strong inset list-dividers">
+            <ul>
+                @* The navbar names the type and the line under the amount shows the note (or the category), so neither repeats here. *@
+                @if (hasNote)
+                {
+                    @Row("Category", entry.Category)
+                }
+                @Row("Wallet", wallet is null ? "Unknown wallet" : $"{wallet.Name} ({wallet.Currency})")
+                @if (otherWallet is not null)
+                {
+                    @Row(IsOutgoing(entry, other!) ? "Moved to" : "Moved from", otherWallet.Name)
+                }
+                @Row("Date", entry.Date.UtcDateTime.ToString("d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture) + " UTC")
+                @if (entry.LabelIds.Count > 0)
+                {
+                    @Row("Labels", string.Join(", ", entry.LabelIds.Select(id => State.FindLabel(id)?.Name ?? "Removed label")))
+                }
+            </ul>
+        </div>
+        @if (entry.Kind is EntryKind.Income or EntryKind.Expense)
+        {
+            <EntryPhotos Entry="@entry" />
+            <div class="block">
+                <button type="button" class="button button-tonal button-large button-round" disabled="@(State.Customization is null)"
+                        @onclick="() => State.OpenEntryEditAsync(entry)">
+                    <LucideIcon Name="pencil-line" Size="18" /><span>Edit details</span>
+                </button>
+            </div>
+        }
+        <div class="block-footer sp-block-footer">
+            @(entry.Kind == EntryKind.Transfer
+                ? "Transfers move money between your wallets. They don't count as income or spending."
+                : "The amount and wallet can't be changed here.")
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SpendingRoute Route { get; set; } = default!;
+    [Parameter] public string? BackTo { get; set; }
+
+    // The demo and the live service record the outgoing leg of a transfer with a "To …" note.
+    private static bool IsOutgoing(SpendingEntry entry, SpendingEntry other) =>
+        entry.Note.StartsWith("To ", StringComparison.Ordinal) || (!other.Note.StartsWith("To ", StringComparison.Ordinal) && entry.Date <= other.Date);
+
+    private static RenderFragment Row(string label, string value) => __builder =>
+    {
+        <li class="item-content">
+            <div class="item-inner">
+                <div class="item-title sp-row-label">@label</div>
+                <div class="item-after sp-row-value">@value</div>
+            </div>
+        </li>
+    };
+}

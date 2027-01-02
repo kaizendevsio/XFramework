@@ -1,0 +1,133 @@
+@inherits SpendingComponentBase
+
+<div class="page page-current sp-welcome">
+    <div class="sp-welcome__top">
+        <BrandMark OnDark="true" />
+        <Segmented TValue="SpendingTheme" Label="App style" Options="Themes" Value="State.Theme" ValueChanged="State.SetTheme" Class="sp-welcome__theme" />
+    </div>
+
+    <div class="sp-welcome__art" aria-hidden="true">
+        <div class="sp-stack-cards">
+            <div class="sp-stack-cards__back sp-card--2"></div>
+            <div class="sp-stack-cards__mid sp-card--4"></div>
+            <div class="sp-stack-cards__front">
+                <p class="sp-stack-cards__label">Everyday (example)</p>
+                <p class="sp-stack-cards__value sp-amount">$4,691<span>.21</span></p>
+                <div class="sp-ribbon sp-ribbon--thin">
+                    <span class="sp-ribbon__seg" style="flex-grow:37;background:#755425"></span>
+                    <span class="sp-ribbon__seg" style="flex-grow:7;background:#3A7A2A"></span>
+                    <span class="sp-ribbon__seg" style="flex-grow:4;background:#A94F14"></span>
+                    <span class="sp-ribbon__seg sp-ribbon__seg--kept" style="flex-grow:52"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="sp-welcome__bottom">
+        @if (State.SignedOutNotice is { } notice)
+        {
+            <p class="sp-welcome__notice" role="status"><LucideIcon Name="info" Size="16" /><span>@notice</span></p>
+        }
+        <h1 class="sp-welcome__title">Know where your money goes.</h1>
+        <p class="sp-welcome__lead">Track every wallet, record spending in seconds, and see your month at a glance, one currency at a time.</p>
+        <button type="button" class="button button-fill button-large button-round sp-btn-mint" disabled="@_starting" @onclick="StartDemoAsync">
+            @(_starting ? "Opening demo…" : "Explore the demo")
+        </button>
+        <button type="button" class="button button-large button-round sp-btn-glass" @onclick="() => _signInOpen = true">Sign in</button>
+        <p class="sp-welcome__fine">The demo runs entirely on this device and resets when you reload.</p>
+    </div>
+</div>
+
+<BottomSheet Open="@_signInOpen" Title="Sign in" Busy="@_signingIn" OnClose="() => _signInOpen = false">
+    @if (!State.IsLiveConfigured)
+    {
+        <p class="sp-callout sp-callout--warn">
+            <LucideIcon Name="info" Size="18" />
+            <span><strong>Live sign-in isn't set up yet.</strong> This copy has no sign-in role configured, so it can't reach your workspace. You can explore the demo meanwhile.</span>
+        </p>
+    }
+    <form @onsubmit="SignInAsync" @onsubmit:preventDefault="true" novalidate>
+        <div class="list list-strong inset list-dividers sp-form-list">
+            <ul>
+                <li class="item-content item-input">
+                    <div class="item-inner">
+                        <label class="item-title item-label" for="sp-username">Username</label>
+                        <div class="item-input-wrap">
+                            <input id="sp-username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false"
+                                   disabled="@(!State.IsLiveConfigured || _signingIn)" @bind="_username" />
+                        </div>
+                    </div>
+                </li>
+                <li class="item-content item-input">
+                    <div class="item-inner">
+                        <label class="item-title item-label" for="sp-password">Password</label>
+                        <div class="item-input-wrap">
+                            <input id="sp-password" type="password" autocomplete="current-password"
+                                   disabled="@(!State.IsLiveConfigured || _signingIn)" @bind="_password" />
+                        </div>
+                    </div>
+                </li>
+            </ul>
+        </div>
+        <div class="block sp-sheet-actions">
+            @if (_error is not null)
+            {
+                <p class="sp-inline-error" role="alert"><LucideIcon Name="circle-alert" Size="16" /><span>@_error</span></p>
+            }
+            <button type="submit" class="button button-fill button-large button-round" disabled="@(!State.IsLiveConfigured || _signingIn)">
+                @(_signingIn ? "Signing in…" : "Sign in")
+            </button>
+            <button type="button" class="button button-tonal button-large button-round" disabled="@_signingIn" @onclick="StartDemoAsync">Explore the demo instead</button>
+        </div>
+    </form>
+</BottomSheet>
+
+@code {
+    private static readonly IReadOnlyList<(SpendingTheme Value, string Text)> Themes = [(SpendingTheme.Ios, "iOS"), (SpendingTheme.Material, "Material")];
+    private bool _signInOpen;
+    private bool _signingIn;
+    private bool _starting;
+    private string _username = string.Empty;
+    private string _password = string.Empty;
+    private string? _error;
+
+    private async Task SignInAsync()
+    {
+        if (_signingIn || !State.IsLiveConfigured) return;
+        if (string.IsNullOrWhiteSpace(_username) || string.IsNullOrEmpty(_password))
+        {
+            _error = "Enter your username and password.";
+            return;
+        }
+        _signingIn = true;
+        _error = null;
+        try
+        {
+            await State.SignInAsync(_username, _password);
+            _password = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            _error = SpendingState.Describe(ex);
+        }
+        finally
+        {
+            _signingIn = false;
+        }
+    }
+
+    private async Task StartDemoAsync()
+    {
+        if (_starting || _signingIn) return;
+        _starting = true;
+        _signInOpen = false;
+        try
+        {
+            await State.StartDemoAsync();
+        }
+        finally
+        {
+            _starting = false;
+        }
+    }
+}

@@ -56,6 +56,7 @@ Historical compatibility note: moved `StorageFile*` entity namespaces currently 
 
 - Storage metadata must stay tenant-scoped. Physical buckets are tenant-specific and deterministic.
 - Private is the default visibility. Private files return signed URLs. Public files require configured public/CDN base URLs.
+- Spending receipts require Wallets and the matching tenant, actor and entry. Reject generic download, claim, delete and restore operations for these files.
 - Delete is metadata-first soft delete. Physical object deletion happens through retention cleanup.
 - Restore must work only before physical deletion. After `ObjectDeletedAt` is set, do not silently restore metadata.
 - A file in `Deleting` state cannot be restored. Maintenance must not abort an expired session while it has a fresh `Uploading` part lease.

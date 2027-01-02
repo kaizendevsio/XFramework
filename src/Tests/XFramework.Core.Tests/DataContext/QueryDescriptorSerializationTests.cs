@@ -12,6 +12,45 @@ namespace XFramework.Core.Tests.DataContext;
 [TestFixture]
 public class QueryDescriptorSerializationTests
 {
+    [TestCase("99.99")]
+    [TestCase("-7.2")]
+    [TestCase("0.01")]
+    [TestCase("0.0000000000000000000000000001")]
+    [TestCase("123456789012345")]
+    [TestCase("0")]
+    public void QueryFilter_DecimalRoundTrip_PreservesLegacyPrecision(string text)
+    {
+        var original = decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+        var filter = new QueryFilter { Value = original };
+
+        filter.InternalValue.Should().Equal(BitConverter.GetBytes((double)original),
+            "the existing eight-byte payload must remain readable by .NET 10 clients");
+        var restored = MemoryPackSerializer.Deserialize<QueryFilter>(MemoryPackSerializer.Serialize(filter))!;
+
+        restored.Value.Should().Be(original);
+    }
+
+    [TestCase("en-US")]
+    [TestCase("fr-FR")]
+    public void QueryFilter_LegacyDecimalPayload_PreservesAmountAcrossCultures(string culture)
+    {
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo(culture);
+            var filter = new QueryFilter
+            {
+                Type = "System.Decimal", InternalValue = BitConverter.GetBytes(99.99d)
+            };
+
+            filter.Value.Should().Be(99.99m);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     [TestCase(DateTimeKind.Utc)]
     [TestCase(DateTimeKind.Local)]
     [TestCase(DateTimeKind.Unspecified)]

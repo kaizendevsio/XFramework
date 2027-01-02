@@ -1,0 +1,22 @@
+@* Radio group of the validated palette colours. A saved colour outside the palette is kept as an extra choice. *@
+<div class="sp-swatches" role="radiogroup" aria-label="@Label">
+    @foreach (var (hex, name) in Choices)
+    {
+        var on = string.Equals(hex, Value, StringComparison.OrdinalIgnoreCase);
+        <button type="button" role="radio" aria-checked="@(on ? "true" : "false")" aria-label="@name" title="@name"
+                class="sp-swatch @(on ? "is-on" : null)" style="--swatch:@Charts.ColorOf(hex)" disabled="@Disabled"
+                @onclick="() => ValueChanged.InvokeAsync(hex)">
+            @if (on) { <LucideIcon Name="check" Size="18" StrokeWidth="3" /> }
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Value { get; set; } = "#898781";
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter] public string Label { get; set; } = "Colour";
+    [Parameter] public bool Disabled { get; set; }
+
+    private IEnumerable<(string Hex, string Name)> Choices => Charts.Palette.Any(x => string.Equals(x.Hex, Value, StringComparison.OrdinalIgnoreCase))
+        ? Charts.Palette : Charts.Palette.Append((Value, "Current colour"));
+}

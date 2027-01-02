@@ -1707,6 +1707,12 @@ else
             return;
         }
 
+        if (_credForm.Password.Length < 8 || System.Text.Encoding.UTF8.GetByteCount(_credForm.Password) > 72)
+        {
+            ToastService.Warning("Use at least 8 characters and no more than 72 UTF-8 bytes.", "Check password length");
+            return;
+        }
+
         _saving = true;
         try
         {
@@ -1727,7 +1733,10 @@ else
             }
             else
             {
-                ToastService.Error("Credential creation failed.", "Credential failed");
+                var validationMessage = result.ValidationErrors is { Count: > 0 }
+                    ? string.Join(" ", result.ValidationErrors.Values.SelectMany(x => x).Distinct())
+                    : result.Message;
+                ToastService.Error(validationMessage ?? "Credential creation failed.", "Credential failed");
             }
         }
         catch

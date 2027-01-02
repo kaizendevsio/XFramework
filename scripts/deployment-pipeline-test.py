@@ -1,12 +1,14 @@
 """Regression checks for conservative Yap deployment and build context selection."""
 import hashlib
 import importlib.util
+import io
 import json
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -26,6 +28,72 @@ def load(name):
 scope = load("deployment-scope")
 contexts = load("prepare-dotnet-build-context")
 baseline = load("deployed-yap-baseline")
+preview = load("preserve-yapnext")
+
+
+class PreviewTests(unittest.TestCase):
+    def test_only_pinned_client_replaces_legacy_webroot(self):
+        expected = hashlib.sha256(f"{hashlib.sha256(b'app').hexdigest()}  ./index.html\n".encode()).hexdigest()
+        for name, data in [("index.html", b"app"), ("index.html", b"old"), ("../outside", b"app")]:
+            with self.subTest(name=name, data=data), tempfile.TemporaryDirectory() as temp:
+                root = pathlib.Path(temp)
+                context = root / "yap"
+                context.mkdir()
+                override = root / "build.json"
+                override.write_text(json.dumps({"services": {"yap": {"build": {"context": str(context)}}}}))
+                archive = io.BytesIO()
+                with tarfile.open(fileobj=archive, mode="w") as tar:
+                    entry = tarfile.TarInfo(name)
+                    entry.size = len(data)
+                    tar.addfile(entry, io.BytesIO(data))
+                archive.seek(0)
+                dockerfile = context / "Dockerfile"
+                with patch.object(preview, "WEBROOT", expected):
+                    if name == "index.html" and data == b"app":
+                        preview.stage(override, archive)
+                        self.assertIn("RUN rm -rf /app/wwwroot\nCOPY yapnext/ /app/wwwroot/", dockerfile.read_text())
+                        self.assertIn(expected, dockerfile.read_text())
+                    else:
+                        with self.assertRaises(SystemExit):
+                            preview.stage(override, archive)
+                        self.assertFalse(dockerfile.exists())
+                        self.assertFalse((context / "outside").exists())
+
+    def test_unknown_bolt_overlay_blocks_recreation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            pins = root / "images.override.json"
+            pins.write_text(json.dumps({"services": {"bolt-hub": {"image": "original"}}}))
+            with patch.object(preview, "docker", side_effect=["original", "C /app/Bolt.Server.dll", ""]):
+                with self.assertRaisesRegex(SystemExit, "Unreconciled binaries"):
+                    preview.rollback(root)
+
+    def test_rollback_pins_verified_hotfix_as_read_only(self):
+        line = f"{hashlib.sha256(b'fix').hexdigest()}  /app/Bolt.Client.dll\n"
+
+        def docker(command, *args):
+            if command == "cp":
+                pathlib.Path(args[-1]).write_bytes(b"fix")
+            if command == "exec":
+                return line
+            if command == "inspect" and args[1] == "{{.Image}}":
+                return "original"
+            if command == "diff" and args[0] == "xframework-communications":
+                return "C /app/Bolt.Client.dll"
+            return ""
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            pins = root / "images.override.json"
+            pins.write_text(json.dumps({"services": {s: {"image": "original"}
+                                                     for s in ("bolt-hub", "communications", "yap")}}))
+            with patch.object(preview, "docker", docker), patch.dict(
+                    preview.HOTFIXES, communications=hashlib.sha256(line.encode()).hexdigest()):
+                preview.rollback(root)
+            services = json.loads(pins.read_text())["services"]
+            self.assertEqual([f"{root / 'communications' / 'Bolt.Client.dll'}:/app/Bolt.Client.dll:ro"],
+                             services["communications"]["volumes"])
+            self.assertNotIn("volumes", services["yap"])
 
 
 
@@ -224,6 +292,14 @@ class WorkflowTests(unittest.TestCase):
                       self.steps["Build images"]["run"])
         for name in ["Build images", "Push images", "Pull candidate images"]:
             self.assertIn('if [ "$DEPLOY_SCOPE" = yap ]; then services=(yap); fi', self.steps[name]["run"])
+
+    def test_preview_gates_cover_both_scopes(self):
+        names = list(self.steps)
+        self.assertIn("preserve-yapnext.py stage", self.steps["Build images"]["run"])
+        self.assertLess(names.index("Verify Dev overlays and preserve rollback files"),
+                        names.index("Stop legacy Bolt Hub for bounded transition"))
+        self.assertLess(names.index("Verify deployed YapNext client"), names.index("Activate complete release"))
+        self.assertNotIn("if", self.steps["Verify deployed YapNext client"])
 
     def test_withdrawn_minio_image_is_reused_but_still_resolved(self):
         run = self.steps["Pull candidate images"]["run"]

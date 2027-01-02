@@ -1,0 +1,47 @@
+@*
+    Budget meter: the fill carries severity (theme colour, then warning from 85%, then critical when over) on a track
+    of the same hue. A hairline marks how far through the period today is, so pace reads at a glance. The status
+    line below always says the state in words with an icon; colour is never the only signal.
+*@
+@{
+    var p = Progress;
+    var b = p.Budget;
+    var fill = Math.Clamp(p.Used, 0, 1) * 100;
+}
+<div class="sp-meter sp-meter--@p.Health.ToString().ToLowerInvariant()" role="meter" aria-valuemin="0" aria-valuemax="@b.Amount.ToString(CultureInfo.InvariantCulture)"
+     aria-valuenow="@Math.Min(p.Spent, b.Amount).ToString(CultureInfo.InvariantCulture)" aria-label="@($"{b.Name}: {Status}")">
+    <span class="sp-meter__fill" style="width:@Charts.N(fill)%"></span>
+    @if (p.Phase == BudgetPhase.Active)
+    {
+        <span class="sp-meter__today" style="left:@Charts.N(p.Elapsed * 100)%" title="Today"></span>
+    }
+</div>
+@if (ShowStatus)
+{
+    <p class="sp-meter__status sp-amount">
+        @if (p.Health == BudgetHealth.Over) { <LucideIcon Name="triangle-alert" Size="14" /> }
+        else if (p.Health == BudgetHealth.Close) { <LucideIcon Name="circle-alert" Size="14" /> }
+        <span>@Status</span>
+    </p>
+}
+
+@code {
+    [Parameter, EditorRequired] public BudgetProgress Progress { get; set; } = default!;
+    [Parameter] public bool ShowStatus { get; set; } = true;
+
+    private string Status
+    {
+        get
+        {
+            var p = Progress;
+            var c = p.Budget.Currency;
+            if (!p.Complete) return "Adding up…";
+            var main = p.Health == BudgetHealth.Over
+                ? $"Over by {SpendingInsights.Money(-p.Left, c)}"
+                : $"{SpendingInsights.Money(p.Left, c)} left of {SpendingInsights.Money(p.Budget.Amount, c)}";
+            var pace = p.Phase == BudgetPhase.Active && p.Health != BudgetHealth.Over && p.Used > p.Elapsed + 0.1 ? ", ahead of pace" : null;
+            var phase = p.Phase switch { BudgetPhase.Upcoming => ", starts later", BudgetPhase.Ended => ", ended", _ => null };
+            return main + pace + phase;
+        }
+    }
+}
