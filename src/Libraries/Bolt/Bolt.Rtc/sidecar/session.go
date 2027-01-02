@@ -39,10 +39,10 @@ var (
 	// both servers hold a permission for the other side, and on a lossy leg half of the rest are too: with 7 the only
 	// pair failed for good within 2 s and the channel never opened. 60 is 12 s, inside the host's 15 s open window.
 	maxBindingRequests uint16 = 60
-	// dtlsRetransmission is the DTLS handshake's first retransmission timeout; it doubles on each retry (to 60 s). pion's
-	// 1 s start, doubling, left a handshake that lost two flights on a lossy leg waiting 7 s or more (browsers start from
-	// twice the ICE round trip, at least 50 ms). Handshake flights are a few kilobytes, so an early retry costs little.
-	dtlsRetransmission = 250 * time.Millisecond
+	// ICE can take several seconds of the host's 15 s budget. Start DTLS at the browser's 50 ms
+	// floor so seven retries fit in the next 6.35 s even with exponential backoff. At 250 ms,
+	// the sixth retry alone fell outside the budget when a TURN leg lost consecutive flights.
+	dtlsRetransmission = 50 * time.Millisecond
 )
 
 type sessionConfig struct {
